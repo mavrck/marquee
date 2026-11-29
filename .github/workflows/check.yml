@@ -1,0 +1,60 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  ARDUINOJSON_VERSION: 7.4.3
+  ADAFRUIT_GFX_VERSION: 1.13.0
+  HUB75_VERSION: 3.1.0
+  ESP32_CORE_VERSION: 3.3.13
+
+jobs:
+  host:
+    name: Components match the previews
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch ArduinoJson and Adafruit GFX
+        run: |
+          git clone --depth 1 --branch v$ARDUINOJSON_VERSION https://github.com/bblanchon/ArduinoJson.git "$RUNNER_TEMP/ArduinoJson"
+          git clone --depth 1 --branch $ADAFRUIT_GFX_VERSION https://github.com/adafruit/Adafruit-GFX-Library.git "$RUNNER_TEMP/Adafruit_GFX"
+          echo "ARDUINOJSON_DIR=$RUNNER_TEMP/ArduinoJson" >> "$GITHUB_ENV"
+          echo "ADAFRUIT_GFX_DIR=$RUNNER_TEMP/Adafruit_GFX" >> "$GITHUB_ENV"
+
+      - name: Configure (fetches marquee-templates)
+        run: python3 tools/configure.py
+
+      - name: Draw every preview with the firmware's components and compare
+        run: python3 tests/host/run.py
+
+  esp32:
+    name: Compiles for the Matrix Portal S3
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Cache the ESP32 core and libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: arduino-esp32-${{ env.ESP32_CORE_VERSION }}-json-${{ env.ARDUINOJSON_VERSION }}-gfx-${{ env.ADAFRUIT_GFX_VERSION }}-hub75-${{ env.HUB75_VERSION }}
+
+      - name: Install the ESP32 core and libraries
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@$ESP32_CORE_VERSION
+          arduino-cli lib install "ArduinoJson@$ARDUINOJSON_VERSION" "Adafruit GFX Library@$ADAFRUIT_GFX_VERSION" \
+            "ESP32 HUB75 LED MATRIX PANEL DMA Display@$HUB75_VERSION"
+
+      - name: Compile (without secrets)
+        run: ./build.sh

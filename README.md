@@ -7,8 +7,10 @@ tells it to. The templates it draws come from
 [plan.md](plan.md).
 
 **Status:** skeleton. It starts the panels, joins Wi-Fi, sets the clock and checks that the
-API knows this device, and shows all that on a status screen. The playlist player and the
-templates' components come next.
+API knows this device, and shows all that on a status screen. The first components
+(`text.label`, `text.scroll`, `text.wrap`, `bar.color`, enough for `message.scroll` and
+`alert`) are written and tested against the previews; the playlist player that uses them
+comes next.
 
 ## Setup
 
@@ -52,6 +54,26 @@ release BOOT.
 None of those generated files are committed. A compile works without `secrets.toml` (the
 display says what's missing); an upload doesn't.
 
+To build against a marquee-templates checkout you're changing, without editing the config:
+`MARQUEE_TEMPLATES_PATH=../marquee-templates ./build.sh`.
+
+## Testing
+
+```sh
+python3 tests/host/run.py
+```
+
+Draws every preview in marquee-templates (`previews/*.json`: each layout with each example
+at each display size) with the firmware's own components on your computer, and checks
+every pixel against what the previewer drew. So the previews show what the panels will,
+and a component that drifts from the rules in `components.yaml` fails here, not on the
+wall. Run `./build.sh` (or `tools/configure.py`) first; it needs a C++ compiler and finds
+ArduinoJson and Adafruit GFX like the Arduino IDE does (or `ARDUINOJSON_DIR` /
+`ADAFRUIT_GFX_DIR`).
+
+CI (`.github/workflows/check.yml`) runs this test against marquee-templates' `main`, and
+compiles the firmware for the Matrix Portal S3 with the core and library versions above.
+
 ## Configuration
 
 | `marquee.config.toml` | What |
@@ -90,6 +112,10 @@ src/core/
   net.*                  Wi-Fi, NTP and the Date-header fallback, HTTPS buffers in PSRAM
   api.*                  authenticated GETs with ETags, JSON parsed into PSRAM
   status_screen.*        what's shown before there's anything else to show
+src/components/          the components in marquee-templates' components.yaml
+  text.*                 font measuring, clipped drawing and font fitting, for the text components
+  text_label.cpp, text_scroll.cpp, text_wrap.cpp, bar_color.cpp
+tests/host/              the components drawn on a desktop computer and checked against the previews
 src/generated/           written by configure.py (ignored)
 src/templates/           copied from marquee-templates by configure.py (ignored)
 ```
