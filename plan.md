@@ -251,53 +251,39 @@ example).
 | Components | Versioned (`clock.analog@1`). The catalog is part of marquee-templates; the firmware implements it. |
 | Toolchain | `arduino-cli`, esp32 core 3.3.13 (as the prototypes), driven by a `build.sh` that generates code first. Not PlatformIO: its official ESP32 platform lags core 3.x. |
 | Generators | Python 3.12+, run with `uv` or pip (PyYAML, `jsonschema`) |
-| Configuration | `marquee.config.yaml` (committed) + `secrets.yaml` (gitignored), turned into `config.h` / `secrets.h` by `build.sh` |
+| Configuration | `marquee.config.toml` (committed) + `secrets.toml` (gitignored), turned into `config.h` / `secrets.h` by `build.sh`. TOML, not YAML: Python reads it without packages, so a firmware build needs only Python, git and arduino-cli. |
 | Panel size | From the build config, not the API. A different `width_px`/`height_px` from the screen is logged as a warning. |
 
 Someone else can fork marquee-templates, change layouts or the theme, point their
-`marquee.config.yaml` at the fork and build, keeping the API, player, networking and
+`marquee.config.toml` at the fork and build, keeping the API, player, networking and
 components as they are (see [Contract and presentation](#contract-and-presentation)).
 
 ### Configuration
 
-**`marquee.config.yaml`** (committed; what someone edits to set up a build):
+**`marquee.config.toml`** (committed; what someone edits to set up a build): panels
+(size, how many in a row, panel clock, starting brightness), board preset and pin
+overrides, the API (`base_url`, `timeout_s`, `interruptions_poll_s`), NTP servers and a
+fallback time zone, and where templates come from (`git` + `ref`, or `path`) and which
+theme. See the file itself and the README.
 
-```yaml
-display:
-  panel: { width: 64, height: 64 }
-  layout: { columns: 4, rows: 1 }      # 256 x 64 in total
-  lcd_div: 20                           # panel clock; 16 gave noise on four panels
-  brightness: 70                        # until the first playlist arrives
-board: matrixportal_s3                  # preset: HUB75 pins, buttons, NeoPixel; pins can be overridden
-api:
-  base_url: https://marquee-production-douhty.laravel.cloud
-  timeout_s: 20                         # allows for cold starts
-  interruptions_poll_s: 30              # how often to check for interruptions; longer lets the API sleep more
-time:
-  ntp: [pool.ntp.org, time.nist.gov]
-  fallback_tz: EST5EDT,M3.2.0,M11.1.0   # until the playlist's timezone_posix arrives
-templates:
-  source: { git: https://github.com/mavrck/marquee-templates, tag: v1.0.0 }   # or { path: ../marquee-templates }
-  theme: default
-  include: all                          # or a list, to leave templates out of a build
-```
-
-**`secrets.yaml`** (gitignored; `secrets.example.yaml` is committed): Wi-Fi SSID and
+**`secrets.toml`** (gitignored; `secrets.example.toml` is committed): Wi-Fi name and
 password, device token.
 
 A setup portal on the device (Wi-Fi, URL and token from a phone) could replace
-`secrets.yaml` later, so one build could be shared without recompiling.
+`secrets.toml` later, so one build could be shared without recompiling.
 
 ### Build
 
-`build.sh`:
+`build.sh` runs `tools/configure.py`, then `arduino-cli compile --clean` with
+`-DS3_LCD_DIV_NUM`, and (`./build.sh upload`) uploads to the first `/dev/cu.usbmodem*`.
+`configure.py`:
 
-1. Reads `marquee.config.yaml` and `secrets.yaml`.
-2. Finds marquee-templates: checks out the pinned tag, or uses the local path.
-3. With a tag, uses the C++ committed for it. With a path, runs the generators (`uv run`).
-4. Generates `config.h` and `secrets.h`.
-5. `arduino-cli compile --clean` with `-DS3_LCD_DIV_NUM`, then `upload` to the first
-   `/dev/cu.usbmodem*`.
+1. Reads and checks `marquee.config.toml` and `secrets.toml` (an upload needs secrets; a
+   compile warns).
+2. Finds marquee-templates: fetches the configured `ref` into `.cache/`, or uses `path`.
+3. Copies its committed `generated/cpp` and the chosen theme into `src/templates/`. The
+   firmware never runs the generators: marquee-templates' CI keeps `generated/` current.
+4. Writes `src/generated/config.h` and `secrets.h`.
 
 A missing component implementation fails at link time with the component's name.
 
@@ -306,23 +292,25 @@ A missing component implementation fails at link time with the component's name.
 ```
 marquee/
   marquee.ino              # setup() / loop(): wires the pieces together
-  marquee.config.yaml
-  secrets.example.yaml     # secrets.yaml is gitignored
+  marquee.config.toml
+  secrets.example.toml     # secrets.toml is gitignored
   build.sh
-  core/
+  tools/configure.py
+  src/core/
     display.*              # HUB75 setup, PSRAM canvas, blit, brightness
     net.*                  # Wi-Fi (re)connect, NTP, HTTPS with PSRAM TLS
     api.*                  # playlist / view / interruption / asset requests, ETags, backoff
     player.*               # playlist runner: timing, prefetch, stale/skip, interruptions
     assets.*               # RGB565 asset cache by hash, in PSRAM
     status_screen.*        # connecting / no playlist / API down
-  components/              # implementations of components.yaml, one file per component
+  src/components/          # implementations of components.yaml, one file per component
     clock_digital.cpp
     clock_analog.cpp
     weather_icon.cpp
     ...
-  generated/               # written by build.sh: config.h, secrets.h, component props,
-                           # template structs + parsers + layouts, theme, registry (gitignored)
+  src/generated/           # written by configure.py: config.h, secrets.h (gitignored)
+  src/templates/           # copied from marquee-templates: structs, parsers, layouts,
+                           # component props, theme, renderer registry (gitignored)
   README.md
 ```
 
@@ -446,7 +434,8 @@ Adding a component: catalog entry first (in marquee-templates), then the impleme
    (`uv`), CI that checks the definitions, that `generated/` is current, and that the
    generated C++ compiles. **Done 2026-11-29** (layouts not yet).
 2. **Firmware skeleton:** `build.sh`, config and secrets → headers, display init, status
-   screen, Wi-Fi + NTP, HTTPS with PSRAM TLS (production is HTTPS).
+   screen, Wi-Fi + NTP, HTTPS with PSRAM TLS (production is HTTPS). **Done 2026-11-29**
+   (compiles; not yet tried on the panels).
 3. **API client:** playlist, views, interruptions, assets; ETags; generous timeouts; 401 /
    429 handling; serial logging.
 4. **Player:** placeholder rendering (template name + countdown), real durations,
@@ -476,5 +465,5 @@ on the same generated code later.
 - **Transitions between playlist items:** a cut for now?
 - **Prototype retirement:** keep the `MatrixTest` sketches as references once their
   drawing code moves into components?
-- **Provisioning:** build-time `secrets.yaml` now; a setup portal later?
+- **Provisioning:** build-time `secrets.toml` now; a setup portal later?
 

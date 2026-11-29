@@ -1,0 +1,13 @@
+# Wi-Fi and the device token
+secrets.toml
+
+# Written by tools/configure.py on every build
+src/generated/
+src/templates/
+.cache/
+
+# arduino-cli output
+build/
+
+__pycache__/
+.DS_Store
