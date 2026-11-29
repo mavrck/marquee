@@ -1,13 +1,14 @@
 # Marquee firmware: plan
 
-Draft, 2026-11-27.
+Draft 2, 2026-11-29 (first draft 2026-11-27).
 
 Marquee is the production firmware for a 256 × 64 LED matrix display. It replaces the
 standalone proof-of-concept sketches in `~/Projects/MatrixTest/` with one sketch that
 gets everything it shows from the **marquee-api** REST API (`~/Code/marquee-api`).
 
-This document records what the prototypes and the API already establish, then proposes
-how to build the firmware.
+This document records what the prototypes and the API already establish (sections 1–3),
+then the firmware design (section 4) and the shared template repository it builds from
+(section 5).
 
 ---
 
@@ -164,7 +165,14 @@ Rate limit: 60 requests a minute per device; past it, `429` with `Retry-After`.
 | `GET /api/v1/screen` | The screen: name, `width_px`, `height_px`, `timezone`, `brightness`, `clock_24h` |
 | `GET /api/v1/screen/playlist` | The playlist (`schema`, `name`, `max_stale_s`, `loop_s`) with its items in order. The screen and items are in `included`; the screen carries `timezone_posix` ready for `configTzTime()`. Each item has `template`, `template_version`, `duration_s`, device `settings` and `links.data`. A screen without a playlist gets `{"data": null}`. The HTTP `Date` header is a fallback clock. |
 | `GET /api/v1/screen/views/{item}` | `template`, `template_version`, `status` (`ok` / `stale`), `generated_at`, `data_as_of`, and the template's `content`. `200` / `304`, `503` = skip the item, `404` = item no longer in the playlist (fetch the playlist again). |
+| `GET /api/v1/screen/interruptions` | Content that cuts into the playlist now (usually none): `template` (`alert`), `source` (`manual`, `weather`, `calendar`), `duration_s`, `repeat_every_s`, `starts_at`, `expires_at`, `content`. Poll about every 30 s with `If-None-Match`. |
 | `GET /api/v1/assets/{asset}` | Raw `rgb565le` bitmap (row by row, little-endian, ready for `drawRGBBitmap`). 40 × 40 = 3,200 bytes. The URL includes a hash and is immutable, so cache by hash. |
+
+### Hosting
+
+Production is on Laravel Cloud over **HTTPS** (`https://marquee-production-douhty.laravel.cloud`).
+The app sleeps when idle and its Postgres database suspends after 5 idle minutes, so the
+first request after a quiet spell is slow. Locally it's Sail on port 8080 over HTTP.
 
 ### Conventions
 
@@ -187,93 +195,283 @@ forever:
 - **Data fetch fails:** reuse the last good data if it's younger than `max_stale_s`, otherwise skip the item.
 - **Unknown template or version:** skip the item.
 - **Nothing to show:** a status screen with the Wi-Fi and API state.
+- **Interruptions:** cut in straight away, show for `duration_s`, repeat every
+  `repeat_every_s` until `expires_at`; several take turns, soonest to expire first.
+  They follow the scheduled brightness.
 
-### Templates (v1)
+### Details that matter to the firmware
+
+- **Always send `X-Matrix-Templates`.** Without it the server sends every template.
+- **Brightness comes from the screen in the playlist's `included`**, which has the
+  schedule applied. `GET /screen` doesn't. 0 means panels off, interruptions included.
+- **A 401 can be temporary:** it also means the screen is soft-deleted, and restoring it
+  within 30 days makes the token work again. Back off and retry; don't give up.
+- **Headline rotation is worked out from the clock**, so devices sharing a screen stay in
+  step. The clock has to be right (NTP, or the `Date` header).
+- **Timeouts must allow for cold starts** on Laravel Cloud, and a timeout is a soft
+  failure like any other.
+- **Rate limit:** 60 requests a minute per device. A 30 s interruption poll plus playlist,
+  views and assets fits easily.
+- The 30 s poll probably keeps the API's compute from sleeping, which costs money. Worth
+  a longer interval, or no polling while brightness is 0.
+
+### Templates the API serves (v1)
 
 | Template | Device settings | Content (summary) | Prototype |
 |---|---|---|---|
-| `weather.today` | `accent_day`, `accent_night`, `details`, `detail_cycle_s`, `show_clock`, `animate_icon` | `location.name`, `units`, `current` (temp, feels_like, condition, label, is_day, humidity, wind), `today` (high, low, precip_chance, sunrise, sunset, …) | `weather_arduino`, same layout |
-| `weather.forecast` | `highlight_today`, `precip_min_pct`, `style` | `days[]` (3–7): date, label, is_today, condition, high, low, precip_chance | none: new renderer |
-| `news.headlines` | `slide_ms`, `show_position`, `show_age`, `timer_bar` | `sources{}` (name, accent, logo asset), `headlines[]` (source, title ≤ 200, published_at, position, display_s) | `news_arduino`, same layout |
+| `weather.today` | `accent_day`, `accent_night`, `details`, `detail_cycle_s`, `show_clock`, `animate_icon` | `location.name`, `units`, `current` (temp, feels_like, condition, label, is_day, humidity, wind), `today` (high, low, precip_chance, sunrise, sunset, …) | `weather_arduino` |
+| `weather.forecast` | `highlight_today`, `precip_min_pct`, `style` | `days[]` (3–7): date, label, is_today, condition, high, low, precip_chance | none |
+| `news.headlines` | `slide_ms`, `show_position`, `show_age`, `timer_bar` | `sources{}` (name, accent, logo asset), `headlines[]` (source, title ≤ 200, published_at, position, display_s) | `news_arduino` |
+| `clock.cities` | `style` (`digital` / `analog`) | `cities[]` (1–4): name, timezone, `timezone_posix`, `utc_offset_s`. The device works out each time itself. | none |
+| `monitor.site` | `show_response_time` | `sites[]` (1–8): name, status (`up` / `down` / `unknown`), `response_ms` | `monitor_arduino` (different scope) |
+| `message.scroll` | `text_color`, `title_color`, `speed_px_s` | `title` (≤ 24, or null), `text` (1–500) | `hello_world_arduino` |
+| `alert` | none | `title` (≤ 32), `message` (≤ 200, or null), `level`, `color`. Interruptions only. | none |
 
-Weather icons use the shared `condition` codes in `docs/templates/weather-conditions.md`
-(`clear`, `mostly_clear`, `partly_cloudy`, `cloudy`, `fog`, `drizzle`, `rain`,
-`heavy_rain`, `freezing_rain`, `snow`, `heavy_snow`, `thunderstorm`), each with a
-fallback to one of the prototype's icons.
+Weather icons use the shared `condition` codes in the API's
+`docs/templates/weather-conditions.md`, each with a fallback to one of the prototype's
+seven icons; unknown conditions draw as `cloudy`.
 
-The planner, monitor and message templates (`planner.day`, `monitor.site`,
-`hello.message`) are on the API's "Later" list and don't have contracts yet.
+**Parked:** layouts that exist only in the prototypes, such as the `planner_arduino` day
+planner, stay inactive until the API has a template for them (`planner.day` is on its
+"Later" list). Their drawing code is still mined for components (the calendar page, for
+example).
 
 ---
 
-## 4. Proposed firmware design
+## 4. Firmware design
+
+### Decisions
+
+| Decision | Choice |
+|---|---|
+| Templates | Fixed at build time. Changing them means a new build and flash. |
+| Where templates are defined | A shared repository, **marquee-templates** (section 5), used by both the API and the firmware |
+| How the firmware draws them | A **component library** in C++ (clocks, icons, text, bars…). Templates are compositions of components; their layouts are **turned into C++ at build time** (no layout interpreter on the device). |
+| Components | Versioned (`clock.analog@1`). The catalog is part of marquee-templates; the firmware implements it. |
+| Toolchain | `arduino-cli`, esp32 core 3.3.13 (as the prototypes), driven by a `build.sh` that generates code first. Not PlatformIO: its official ESP32 platform lags core 3.x. |
+| Generators | Python 3.12+, run with `uv` (PyYAML, `jsonschema`, Jinja2) |
+| Configuration | `marquee.config.yaml` (committed) + `secrets.yaml` (gitignored), turned into `config.h` / `secrets.h` by `build.sh` |
+| Panel size | From the build config, not the API. A different `width_px`/`height_px` from the screen is logged as a warning. |
+
+Someone else can fork marquee-templates, change layouts or the theme, point their
+`marquee.config.yaml` at the fork and build, keeping the API, player, networking and
+components as they are (see [Contract and presentation](#contract-and-presentation)).
+
+### Configuration
+
+**`marquee.config.yaml`** (committed; what someone edits to set up a build):
+
+```yaml
+display:
+  panel: { width: 64, height: 64 }
+  layout: { columns: 4, rows: 1 }      # 256 x 64 in total
+  lcd_div: 20                           # panel clock; 16 gave noise on four panels
+  brightness: 70                        # until the first playlist arrives
+board: matrixportal_s3                  # preset: HUB75 pins, buttons, NeoPixel; pins can be overridden
+api:
+  base_url: https://marquee-production-douhty.laravel.cloud
+  timeout_s: 20                         # allows for cold starts
+  interruptions_poll_s: 30
+time:
+  ntp: [pool.ntp.org, time.nist.gov]
+  fallback_tz: EST5EDT,M3.2.0,M11.1.0   # until the playlist's timezone_posix arrives
+templates:
+  source: { git: https://github.com/mavrck/marquee-templates, tag: v1.0.0 }   # or { path: ../marquee-templates }
+  theme: default
+  include: all                          # or a list, to leave templates out of a build
+```
+
+**`secrets.yaml`** (gitignored; `secrets.example.yaml` is committed): Wi-Fi SSID and
+password, device token.
+
+A setup portal on the device (Wi-Fi, URL and token from a phone) could replace
+`secrets.yaml` later, so one build could be shared without recompiling.
+
+### Build
+
+`build.sh`:
+
+1. Reads `marquee.config.yaml` and `secrets.yaml`.
+2. Finds marquee-templates: checks out the pinned tag, or uses the local path.
+3. With a tag, uses the C++ committed for it. With a path, runs the generators (`uv run`).
+4. Generates `config.h` and `secrets.h`.
+5. `arduino-cli compile --clean` with `-DS3_LCD_DIV_NUM`, then `upload` to the first
+   `/dev/cu.usbmodem*`.
+
+A missing component implementation fails at link time with the component's name.
 
 ### Shape
 
-One Arduino sketch, split into files by job instead of one large `.ino`:
-
 ```
 marquee/
-  marquee.ino          # setup() / loop(): wires the pieces together
-  config.h             # panel geometry, pins, defaults
-  secrets.h            # Wi-Fi + API base URL + device token (gitignored)
-  secrets.example.h    # committed template for secrets.h
-  display.*            # HUB75 setup, canvas, blit, brightness
-  net.*                # Wi-Fi (re)connect, NTP, HTTPS client with PSRAM TLS
-  api.*                # playlist / view / asset requests, ETags, parsing into structs
-  player.*             # the playlist runner: timing, prefetch, skip/stale rules
-  assets.*             # RGB565 asset cache, keyed by hash, in PSRAM
-  status_screen.*      # "connecting / no playlist / API down" screen
-  templates/
-    template.h         # renderer interface: begin(content, settings), draw(t), end()
-    weather_today.*
-    weather_forecast.*
-    news_headlines.*
-  upload.sh
+  marquee.ino              # setup() / loop(): wires the pieces together
+  marquee.config.yaml
+  secrets.example.yaml     # secrets.yaml is gitignored
+  build.sh
+  core/
+    display.*              # HUB75 setup, PSRAM canvas, blit, brightness
+    net.*                  # Wi-Fi (re)connect, NTP, HTTPS with PSRAM TLS
+    api.*                  # playlist / view / interruption / asset requests, ETags, backoff
+    player.*               # playlist runner: timing, prefetch, stale/skip, interruptions
+    assets.*               # RGB565 asset cache by hash, in PSRAM
+    status_screen.*        # connecting / no playlist / API down
+  components/              # implementations of components.yaml, one file per component
+    clock_digital.cpp
+    clock_analog.cpp
+    weather_icon.cpp
+    ...
+  generated/               # written by build.sh: config.h, secrets.h, component props,
+                           # template structs + parsers + layouts, theme, registry (gitignored)
   README.md
 ```
 
-### Key choices
+### Key choices carried over
 
-- **Rendering:** single buffer plus a full-screen `GFXcanvas16` in PSRAM, as the Wi-Fi
-  prototypes do. A background network task on core 0 (as in `news_arduino`) fetches the
-  playlist, prefetches the next item's data and downloads assets. The render loop on
-  core 1 never blocks on the network.
-- **Renderer interface:** every template implements the same small interface, and a
-  registry maps `template@version` to a renderer. That registry is also what builds the
-  `X-Matrix-Templates` header, so the two can't disagree.
-- **Parsing:** ArduinoJson into PSRAM (a custom allocator), then copied into small
-  per-template structs so renderers never touch JSON.
-- **Caching:** the last good view data per item ID (with `data_as_of`, for the
-  `max_stale_s` check), the last good playlist, and assets by hash.
+- **Rendering:** single buffer plus a full-screen `GFXcanvas16` in PSRAM. A network task on
+  core 0 fetches the playlist, prefetches the next item's data, polls interruptions and
+  downloads assets; the render loop on core 1 never blocks on the network.
+- **Template registry:** generated from the compiled templates. It maps `template@version`
+  to a layout and builds the `X-Matrix-Templates` header, so they can't disagree.
+- **Parsing:** ArduinoJson into PSRAM, then into generated per-template structs, so
+  components never touch JSON.
+- **Caching:** last good view data per item ID (with `data_as_of`), last good playlist,
+  assets by hash.
 - **Clock:** `configTzTime()` with the screen's `timezone_posix`, falling back to the HTTP
-  `Date` header if NTP fails.
-- **Brightness:** from the screen resource, applied on each playlist fetch.
+  `Date` header.
+
+---
+
+## 5. marquee-templates (shared repository)
+
+### Contract and presentation
+
+Each template has two parts:
+
+| Part | Contents | Used by | Safe to change in a fork? |
+|---|---|---|---|
+| **Contract** | Content schema, settings schema, defaults, which settings go to the device, version | API, firmware, previewer | **No.** The API builds content from it, so changing it means changing the API. |
+| **Presentation** | Layout (components, regions, bindings) and theme (palette, fonts, color scales) | Firmware, previewer | **Yes.** The API never sees it. |
+
+A theme restyles everything at once; a layout rearranges one template. A device setting
+from the playlist (such as `accent_day`) wins over the theme's value for the same thing.
+
+### Layout
+
+```
+marquee-templates/
+  components.yaml             # catalog: component@version, inputs, size, behavior
+  themes/default.yaml         # palette, fonts by role, temperature color scale
+  templates/
+    clock.cities/v1/
+      contract.yaml           # content + settings schemas, defaults, device-setting flags
+      layout.yaml             # composition
+    ...
+  generators/                 # Python: contract -> PHP / TS / C++; layout, components, theme -> C++
+  generated/                  # committed by CI for each release tag
+    php/ ts/ cpp/
+```
+
+The API and the firmware each pin a tag. The API pulls the generated PHP in with Composer;
+the firmware's `build.sh` checks out the tag. Only someone changing templates runs the
+generators themselves.
+
+### Component catalog (`components.yaml`)
+
+The catalog is the spec the firmware implements, as `openapi.yaml` is for the API. For
+each component, the generator writes a props struct and a draw function's declaration;
+the firmware defines the function, so a mismatch doesn't compile.
+
+```yaml
+schema: 1
+
+types:
+  color: { format: "#RRGGBB" }
+  font:  { enum: [tiny, small, medium, large, xlarge] }    # firmware fonts, by role
+  asset: { format: rgb565le, fields: [url, width, height, hash] }
+  tz:    { format: posix_tz }
+
+containers:                     # layout building blocks, not drawn themselves
+  row:      { children: many }
+  column:   { children: many }
+  repeat:   { over: list, children: one }                  # one copy per item, sized evenly
+  stack:    { children: many }                             # overlap
+  sequence: { over: list, duration_from: field, transition: [cut, slide_up] }   # headlines
+
+components:
+  clock.analog:
+    version: 1
+    summary: Round face with hour and minute hands
+    size: { min: [24, 24], natural: [44, 44], aspect: square }
+    inputs:
+      tz:          { type: tz, required: true }
+      second_hand: { type: bool, default: false }
+      face_color:  { type: color, theme: clock.face }
+      hand_color:  { type: color, theme: clock.hands }
+    behavior: { ticks: 1s }
+```
+
+- `inputs` let the generator check bindings (field exists, types match, required set).
+- `theme:` names the theme value used when a layout sets none.
+- `size` lets the generator warn when a region is too small for a build's panels.
+- `behavior` tells the player how often to redraw (`ticks`, `animates`, `frame_synced`)
+  and records hardware limits (`avoid_rows: [32]` for the 1/32-scan scroll split).
+
+Adding a component: catalog entry first (in marquee-templates), then the implementation
+(in the firmware).
+
+### First component inventory
+
+| Component | Used by | From the prototypes |
+|---|---|---|
+| `text.label` | every template | all sketches' `text()` helpers |
+| `text.wrap` (fits a font, falls back to a smaller one) | `news.headlines` | `news_arduino` |
+| `text.scroll` (always, or only when it doesn't fit) | `message.scroll`, `alert` | `hello_world_arduino` (frame-synced) |
+| `text.relative_time` ("12m ago") | `news.headlines` | `news_arduino` |
+| `text.rotator` (cycles values) | `weather.today` detail line | `weather_arduino` |
+| `temperature` (colored by value, degree mark) | `weather.today`, `weather.forecast` | `weather_arduino` |
+| `weather.icon` (animated or static, any size) | `weather.today`, `weather.forecast` | `weather_arduino` |
+| `clock.digital` | `clock.cities`, `weather.today` | `planner_arduino` |
+| `clock.analog` | `clock.cities` | new |
+| `image.asset` (RGB565 logo) | `news.headlines` | `news_arduino` |
+| `bar.timer` | `news.headlines` | `news_arduino` |
+| `bar.color` (solid block) | `alert` | new |
+| `status.dot` | `monitor.site` | `monitor_arduino` |
+| `calendar.page` | parked (`planner.day`) | `planner_arduino` |
 
 ### Milestones
 
-1. **Skeleton:** project layout, `upload.sh`, `.gitignore`, `secrets.example.h`; display
-   init and the status screen; Wi-Fi + NTP.
-2. **API client:** authenticated `GET /screen` and `/screen/playlist` over HTTP on the LAN,
-   with ETags; serial logging of the parsed playlist.
-3. **Player:** run the playlist with placeholder renderers (template name + countdown),
-   real durations, prefetch, stale and skip rules, and playlist refresh each cycle.
-4. **`weather.today`:** port the `weather_arduino` renderer onto API content.
-5. **`news.headlines`:** port `news_arduino`'s renderer; logos from `/assets` instead of headers; follow `display_s`.
-6. **`weather.forecast`:** new renderer.
-7. **Hardening:** HTTPS (PSRAM TLS) for a non-LAN API, a memory watermark in the status
-   line, recovery from Wi-Fi drops and API outages, and a long soak test.
+1. **marquee-templates skeleton:** definition schemas, the seven contracts ported from the
+   API's `docs/templates`, `components.yaml` v1, the default theme, Python generators
+   (`uv`), CI that generates and commits for each tag.
+2. **Firmware skeleton:** `build.sh`, config and secrets → headers, display init, status
+   screen, Wi-Fi + NTP, HTTPS with PSRAM TLS (production is HTTPS).
+3. **API client:** playlist, views, interruptions, assets; ETags; generous timeouts; 401 /
+   429 handling; serial logging.
+4. **Player:** placeholder rendering (template name + countdown), real durations,
+   prefetch, stale and skip rules, interruptions cutting in, brightness 0.
+5. **Components and generated layouts**, simplest first to prove the pipeline end to end:
+   `message.scroll` and `alert`, then `clock.cities`, `weather.today`, `weather.forecast`,
+   `monitor.site`, `news.headlines`.
+6. **API adoption:** the API uses the generated PHP from a marquee-templates tag in place
+   of the hand-written contract parts of `app/Templates`.
+7. **Hardening:** memory watermark in the status line, Wi-Fi and API outage recovery, long
+   soak test.
+
+The previewer (firmware components compiled to WebAssembly, on the API's roadmap) builds
+on the same generated code later.
 
 ### Open questions
 
-- **Hosting:** will the API stay on the LAN over HTTP for now? That decides whether
-  milestone 2 needs TLS.
-- **Provisioning:** the token and API URL in `secrets.h` at build time, or a setup portal
-  on the device later?
+- **Layout expressions:** how much logic a layout may hold. At least `when` (show a
+  component for one setting value) and picking a value (`is_day` → `accent_day` or
+  `accent_night`). Anything more should become a component input.
+- **What the generated PHP covers:** the API's template classes also hold web UI
+  concerns (`presentSettings()`, summaries, field names). Likely a generated base class
+  per template plus a hand-written subclass.
+- **Interruption polling:** 30 s versus letting the API sleep (see section 3).
 - **Buttons:** any use for UP / DOWN (skip item, brightness)?
-- **Transitions between items:** a cut for now? The API's open questions list this as undecided.
-- **Prototype retirement:** keep the `MatrixTest` sketches as references, or fold their
-  drawing code into `marquee/` and archive them?
-- **Screen size:** the API is discussing dropping template sizes and treating layout at a
-  given size as the firmware's job. Renderers should read the size from the screen
-  resource instead of hard-coding 256 × 64 where that's cheap.
+- **Transitions between playlist items:** a cut for now?
+- **Prototype retirement:** keep the `MatrixTest` sketches as references once their
+  drawing code moves into components?
+- **Provisioning:** build-time `secrets.yaml` now; a setup portal later?
+
