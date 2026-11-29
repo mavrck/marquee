@@ -212,8 +212,9 @@ forever:
   failure like any other.
 - **Rate limit:** 60 requests a minute per device. A 30 s interruption poll plus playlist,
   views and assets fits easily.
-- The 30 s poll probably keeps the API's compute from sleeping, which costs money. Worth
-  a longer interval, or no polling while brightness is 0.
+- Each interruption poll can wake the API's compute, which costs money. **Decided
+  2026-11-29:** the interval is a build setting, `api.interruptions_poll_s`, 30 in the
+  example config. Raise it to save money; interruptions then start up to that much later.
 
 ### Templates the API serves (v1)
 
@@ -249,7 +250,7 @@ example).
 | How the firmware draws them | A **component library** in C++ (clocks, icons, text, bars…). Templates are compositions of components; their layouts are **turned into C++ at build time** (no layout interpreter on the device). |
 | Components | Versioned (`clock.analog@1`). The catalog is part of marquee-templates; the firmware implements it. |
 | Toolchain | `arduino-cli`, esp32 core 3.3.13 (as the prototypes), driven by a `build.sh` that generates code first. Not PlatformIO: its official ESP32 platform lags core 3.x. |
-| Generators | Python 3.12+, run with `uv` (PyYAML, `jsonschema`, Jinja2) |
+| Generators | Python 3.12+, run with `uv` or pip (PyYAML, `jsonschema`) |
 | Configuration | `marquee.config.yaml` (committed) + `secrets.yaml` (gitignored), turned into `config.h` / `secrets.h` by `build.sh` |
 | Panel size | From the build config, not the API. A different `width_px`/`height_px` from the screen is logged as a warning. |
 
@@ -271,7 +272,7 @@ board: matrixportal_s3                  # preset: HUB75 pins, buttons, NeoPixel;
 api:
   base_url: https://marquee-production-douhty.laravel.cloud
   timeout_s: 20                         # allows for cold starts
-  interruptions_poll_s: 30
+  interruptions_poll_s: 30              # how often to check for interruptions; longer lets the API sleep more
 time:
   ntp: [pool.ntp.org, time.nist.gov]
   fallback_tz: EST5EDT,M3.2.0,M11.1.0   # until the playlist's timezone_posix arrives
@@ -367,7 +368,7 @@ marquee-templates/
       layout.yaml             # composition
     ...
   generators/                 # Python: contract -> PHP / TS / C++; layout, components, theme -> C++
-  generated/                  # committed by CI for each release tag
+  generated/                  # committed with each change; CI fails if it's out of date
     php/ ts/ cpp/
 ```
 
@@ -442,7 +443,8 @@ Adding a component: catalog entry first (in marquee-templates), then the impleme
 
 1. **marquee-templates skeleton:** definition schemas, the seven contracts ported from the
    API's `docs/templates`, `components.yaml` v1, the default theme, Python generators
-   (`uv`), CI that generates and commits for each tag.
+   (`uv`), CI that checks the definitions, that `generated/` is current, and that the
+   generated C++ compiles. **Done 2026-11-29** (layouts not yet).
 2. **Firmware skeleton:** `build.sh`, config and secrets → headers, display init, status
    screen, Wi-Fi + NTP, HTTPS with PSRAM TLS (production is HTTPS).
 3. **API client:** playlist, views, interruptions, assets; ETags; generous timeouts; 401 /
@@ -468,7 +470,8 @@ on the same generated code later.
 - **What the generated PHP covers:** the API's template classes also hold web UI
   concerns (`presentSettings()`, summaries, field names). Likely a generated base class
   per template plus a hand-written subclass.
-- **Interruption polling:** 30 s versus letting the API sleep (see section 3).
+- **Interruption polling while dark:** also skip polls while brightness is 0? (The
+  interval itself is a build setting; see section 3.)
 - **Buttons:** any use for UP / DOWN (skip item, brightness)?
 - **Transitions between playlist items:** a cut for now?
 - **Prototype retirement:** keep the `MatrixTest` sketches as references once their
