@@ -5,17 +5,32 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "problems.h"
+
 namespace net {
 
 // Starts Wi-Fi and NTP (with the fallback time zone), and moves HTTPS's buffers to PSRAM.
 void begin();
 
-// Reconnects Wi-Fi when it drops. Call often from the network task.
+// Reconnects Wi-Fi when it drops, waiting longer between tries (10, 20, 40, then every
+// 60 s). Call often from the network task.
 void maintain();
 
 bool configured();     // Wi-Fi name set in secrets.toml
 bool connected();
 void localIp(char* out, size_t size);
+
+struct WifiStatus {
+  problems::Wifi state = problems::Wifi::kJoining;
+  uint8_t reason = 0;           // the last disconnect's wifi_err_reason_t
+  uint32_t down_since_ms = 0;   // when it was last connected (or started)
+  uint32_t retry_in_s = 0;
+  int8_t rssi = 0;              // signal strength while connected, dBm
+};
+WifiStatus wifiStatus();
+
+// Turns the Wi-Fi radio off and on again, and reconnects (recovery after a long outage).
+void resetWifi();
 
 // True once the clock has been set, by NTP or from an HTTP Date header.
 bool clockSet();

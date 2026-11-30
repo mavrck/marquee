@@ -131,13 +131,31 @@ void post(Result& r) {
   }
 }
 
-// Waits out a 429 before the next request.
-void respectRateLimit(const api::Result& r) {
-  if (r.status == 429) {
-    const uint32_t wait_s = r.retry_after_s ? r.retry_after_s : 10;
-    Serial.printf("[api] rate limited: waiting %lu s\n", (unsigned long)wait_s);
-    vTaskDelay(pdMS_TO_TICKS(wait_s * 1000));
-  }
+// How the API has been answering: written here, read by the other core too.
+api_health::Tracker tracker;
+portMUX_TYPE trackerLock = portMUX_INITIALIZER_UNLOCKED;
+
+void record(const api::Result& r) {
+  taskENTER_CRITICAL(&trackerLock);
+  tracker.record(r.status, r.error, r.retry_after_s, millis());
+  taskEXIT_CRITICAL(&trackerLock);
+}
+
+bool holdingOff() {
+  taskENTER_CRITICAL(&trackerLock);
+  const bool hold = tracker.holdOff(millis());
+  taskEXIT_CRITICAL(&trackerLock);
+  return hold;
+}
+
+// Answers a request without asking the server.
+void answerLocally(const Request& req, int status, const char* error) {
+  Result out;
+  out.kind = req.kind;
+  out.status = status;
+  copy(out.error, sizeof out.error, error);
+  copy(out.item_id, sizeof out.item_id, req.item_id);
+  post(out);
 }
 
 void handle(const Request& req) {
@@ -166,8 +184,8 @@ void handle(const Request& req) {
     }
   }
   Serial.printf("[api] %s -> %d %s\n", path, out.status, out.error);
+  record(r);
   post(out);
-  respectRateLimit(r);
 }
 
 void pollInterruptions() {
@@ -186,7 +204,7 @@ void pollInterruptions() {
   } else if (!r.not_modified()) {
     Serial.printf("[api] interruptions failed: %s\n", r.error);
   }
-  respectRateLimit(r);
+  record(r);
 }
 
 // Downloads one logo the player is waiting for, if there is one.
@@ -208,7 +226,7 @@ void fetchAsset() {
   }
   Serial.printf("[api] %s -> %d %s\n", want.path, r.status, r.error);
   heap_caps_free(buffer);
-  respectRateLimit(r);
+  record(r);
 }
 
 }  // namespace
@@ -222,16 +240,37 @@ bool request(const Request& r) { return xQueueSend(requests, &r, 0) == pdTRUE; }
 
 bool nextResult(Result& out) { return xQueueReceive(results, &out, 0) == pdTRUE; }
 
-void service() {
+void service(bool online, const char* offline_error) {
   Request req;
-  if (xQueueReceive(requests, &req, 0) == pdTRUE) handle(req);
+  const bool waiting = xQueueReceive(requests, &req, 0) == pdTRUE;
+
+  if (!online) {
+    if (waiting) answerLocally(req, -1, offline_error);
+    return;
+  }
+  if (holdingOff()) {
+    if (waiting) {
+      const api_health::Health h = health();
+      answerLocally(req, h.last_status, h.last_error);
+    }
+    return;
+  }
+
+  if (waiting) handle(req);
   else fetchAsset();
 
-  if (!polledOnce || millis() - lastPoll >= cfg::kInterruptionsPollMs) {
+  if (!holdingOff() && (!polledOnce || millis() - lastPoll >= cfg::kInterruptionsPollMs)) {
     lastPoll = millis();
     polledOnce = true;
     pollInterruptions();
   }
+}
+
+api_health::Health health() {
+  taskENTER_CRITICAL(&trackerLock);
+  const api_health::Health h = tracker.health();
+  taskEXIT_CRITICAL(&trackerLock);
+  return h;
 }
 
 }  // namespace fetcher

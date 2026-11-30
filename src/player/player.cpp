@@ -64,6 +64,7 @@ uint8_t skippedInARow = 0;
 uint32_t nothingSinceMs = 0;
 bool drawn = false;               // the current item's first frame is up
 bool everDrew = false;
+bool warning = false;             // draw the may-be-out-of-date mark
 uint32_t lastDrawMs = 0;
 int64_t lastDrawSecond = -1;
 
@@ -366,6 +367,12 @@ void draw(const mt::Renderer* r, const void* content, const void* settings) {
   mt::Canvas& canvas = display::canvas();
   canvas.fillScreen(mt::theme::kBackground);
   r->draw(canvas, display::area(), content, settings, frame);
+  if (warning) {
+    // A 3 x 3 dot, 1 px in from the top-right corner, on a black ring so it shows on anything.
+    const mt::Rect a = display::area();
+    canvas.fillRect(a.x + a.w - 5, a.y, 5, 5, 0);
+    canvas.fillRect(a.x + a.w - 4, a.y + 1, 3, 3, mt::theme::kStatusDown);
+  }
   display::present();
   drawn = everDrew = true;
   lastDrawMs = now;
@@ -443,6 +450,11 @@ bool tick() {
     }
   }
   return false;
+}
+
+void setWarning(bool on) {
+  if (on != warning) drawn = false;  // redraw now, even content that doesn't move
+  warning = on;
 }
 
 Summary summary() {

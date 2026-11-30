@@ -40,4 +40,8 @@ bool tick();
 
 Summary summary();
 
+// Puts a small mark in the top-right corner of whatever plays, while what's on screen may
+// be out of date (Wi-Fi or the API has been failing for a while). See problems.h.
+void setWarning(bool on);
+
 }  // namespace player

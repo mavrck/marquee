@@ -73,7 +73,12 @@ Runs on your computer, with desktop stand-ins for Arduino and the panels:
   and network it controls, one scenario per process: items in order for their durations,
   prefetching, the playlist taken up at the end of a cycle, 503 / 404 / stale-data rules,
   interruptions cutting in and taking turns, no playlist, nothing to show, a refused token.
-  `VERBOSE=1 build/host/player_test <scenario>` shows the player's log.
+  A soak test plays six hours of random answers (data, 304, 503, 500, 401, no answer,
+  new playlists, interruptions, a half-hour outage) and checks it keeps playing and that
+  memory comes back. `VERBOSE=1 build/host/player_test <scenario>` shows the player's log.
+- **Status and recovery:** `tests/host/status_test.cpp` checks the API backoff, when the
+  board resets Wi-Fi or restarts, what the status screen says in each situation, and
+  draws the status screen at every display size.
 
 Run `./build.sh` (or `tools/configure.py`) first; it needs a C++ compiler and finds
 ArduinoJson and Adafruit GFX like the Arduino IDE does (or `ARDUINOJSON_DIR` /
@@ -113,6 +118,13 @@ queue. The player follows the device loop in the API's `docs/api.md`:
   several take turns, soonest to expire first. They need the clock set.
 - Moving content is redrawn about every 16 ms, content with a clock each second, the rest
   once.
+- When Wi-Fi is down (or there's no token), requests are answered at once as failures, so
+  items carry on with their last good data instead of waiting. After the API fails, the
+  network task holds off (`src/core/api_health`): a refused token is tried again after a
+  minute, 429 waits as the server says, and no answer or a 5xx gets gaps growing from 5 s
+  to a minute from the second failure in a row; meanwhile requests are answered with that
+  failure. When Wi-Fi or the API has been failing for 5 minutes, or the token is refused,
+  a small red dot in the top-right corner says what's playing may be out of date.
 - Logos (`image.asset`) come from a cache in PSRAM, by hash (`src/assets`). One the cache
   doesn't have is drawn as nothing while the network task downloads it from
   `/api/v1/assets/{hash}`, between other requests; a failed download is tried again after
@@ -120,15 +132,36 @@ queue. The player follows the device loop in the API's `docs/api.md`:
 
 ## The status screen
 
-| Line | Shows |
-|---|---|
-| Wi-Fi | Not set up, joining, or the IP address |
-| Time | The local time once NTP (or the API's `Date` header) has set the clock |
-| API | The screen and playlist playing, or what's wrong: no token, token refused, no playlist (with the server's reason), nothing to show, a connection error |
-| last | Display size and the templates version built in |
+When there's nothing to play, the display says why: a headline in red (something to fix,
+or to wait out), amber (working on it) or blue (nothing wrong), and a line on what to do.
+On wide displays the IP address, signal and time are underneath; in the first 10 minutes
+after an unexpected restart, why it restarted. The first that applies (`src/core/problems`):
 
-The serial port prints a status line every 30 seconds, with free internal RAM, its largest
-free block and free PSRAM.
+| Headline | When |
+|---|---|
+| Wi-Fi not set up / No device token | `secrets.toml` is missing them |
+| Joining Wi-Fi | The first try hasn't finished |
+| Wi-Fi not found / Wi-Fi password refused / Wi-Fi lost / Can't join Wi-Fi | From the ESP32's disconnect reason, with when it tries again |
+| Token refused | The API answered 401: make a new token |
+| Not allowed / Too many requests / Can't reach the server / Server error | 403, 429, no answer (with the error), 5xx |
+| Loading playlist / No playlist / Nothing to show | All's well, but there's nothing to play yet |
+
+## Keeping it running
+
+- **Watchdog:** both tasks must check in every 90 s, or the board restarts. Nothing they
+  do takes that long: requests time out, and waiting out a 429 doesn't block.
+- **Wi-Fi** reconnects with growing gaps (10, 20, 40, then every 60 s).
+- **Long outages** (`src/core/recovery`): no Wi-Fi for 5 minutes resets the Wi-Fi radio
+  (and again every 5 minutes), for 30 minutes restarts the board. Wi-Fi but no answer from
+  the server for 10 minutes resets Wi-Fi, for an hour restarts. Under 12 KB of internal
+  memory free for a minute restarts. Server errors are answers, so they don't count.
+- **Why it restarted** is kept through the restart and shown on the status screen and in
+  the log: one of the above, a crash (panic or watchdog) or a brownout.
+
+The serial port prints a status line every 30 seconds: uptime, Wi-Fi and signal, the
+clock, the API (failures in a row, last status), what the status screen would say, what's
+showing, logos cached, internal memory (free, lowest since starting, largest block),
+PSRAM (free, lowest), and the stack left in each task.
 
 ## Source
 
@@ -144,6 +177,10 @@ src/core/
   net.*                  Wi-Fi, NTP and the Date-header fallback, HTTPS buffers in PSRAM
   api.*                  authenticated GETs with ETags, JSON parsed into PSRAM
   status_screen.*        what's shown when there's nothing else to show
+  problems.*             what the status screen says
+  api_health.*           how the API has been answering, and backing off
+  recovery.*             when to reset Wi-Fi or restart
+  health.*               watchdog, restart reasons, memory figures
 src/player/
   model.*                the playlist, items' content and interruptions, parsed, in PSRAM
   fetcher.*              the network side: requests, parsing, interruption polling

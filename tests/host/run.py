@@ -3,8 +3,10 @@
 
 - check_previews: draws every preview in the configured marquee-templates checkout with
   the firmware's components, and checks every pixel matches what the previewer drew.
+- status_test: API backoff, when to reset Wi-Fi or restart, what the status screen says,
+  and the status screen drawn at every display size.
 - player_test: the playlist player against stand-ins for the clock, display and network,
-  one process per scenario.
+  one process per scenario, including a soak test of hours of outages.
 
 Both build with the template code configure.py copied into src/templates, desktop
 stand-ins for Arduino, the ESP32 heap and Adafruit GFX's canvas (tests/host/stubs), and the
@@ -69,6 +71,11 @@ def main() -> int:
     print("Previews drawn with the firmware's components:", flush=True)
     previews_check = build("check_previews", [ROOT / "tests/host/check_previews.cpp", *shared])
     failed += subprocess.run([str(previews_check), *map(str, previews)]).returncode != 0
+
+    print("\nStatus and recovery:", flush=True)
+    core = [ROOT / "src/core" / f for f in ("api_health.cpp", "problems.cpp", "recovery.cpp", "status_screen.cpp")]
+    status_test = build("status_test", [ROOT / "tests/host/status_test.cpp", *core, *shared])
+    failed += subprocess.run([str(status_test)]).returncode != 0
 
     print("\nThe player:", flush=True)
     player_test = build("player_test", [ROOT / "tests/host/player_test.cpp", ROOT / "src/player/player.cpp",

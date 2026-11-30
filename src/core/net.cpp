@@ -13,9 +13,36 @@
 namespace net {
 namespace {
 
-constexpr uint32_t kReconnectMs = 15000;
 constexpr time_t kSaneTime = 1700000000;  // after 2023: the clock has been set
 uint32_t lastAttempt = 0;
+uint8_t attempts = 0;            // since Wi-Fi was last up
+
+// Set by the Wi-Fi event handler (another task), read by the network task.
+volatile bool up = false;
+volatile bool everUp = false;    // since the last reset: was this drop from a connection?
+volatile uint8_t lastReason = 0;
+volatile uint32_t downSince = 0;
+
+uint32_t retryGapMs() {
+  const uint8_t n = attempts > 0 ? attempts - 1 : 0;
+  return n >= 3 ? 60000 : 10000u << n;  // 10, 20, 40, then 60 s
+}
+
+void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    up = true;
+    everUp = true;
+    lastReason = 0;
+    attempts = 0;
+  } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    lastReason = info.wifi_sta_disconnected.reason;
+    if (up) {
+      up = false;
+      downSince = millis();
+      Serial.printf("[net] Wi-Fi dropped (reason %u)\n", lastReason);
+    }
+  }
+}
 
 // HTTPS (mbedTLS) wants about 40 KB of buffers, more than internal RAM has free in one
 // piece once the panels and Wi-Fi are running. Put them in PSRAM instead.
@@ -29,6 +56,7 @@ void connect() {
   WiFi.disconnect();
   WiFi.begin(secrets::kWifiSsid, secrets::kWifiPassword);
   lastAttempt = millis();
+  if (attempts < 255) attempts++;
 }
 
 // Days from a civil date (Howard Hinnant's algorithm).
@@ -45,17 +73,50 @@ long daysFromCivil(int y, int m, int d) {
 
 void begin() {
   mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree);
+  WiFi.onEvent(onWifiEvent);
   WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
+  WiFi.setAutoReconnect(false);  // maintain() reconnects, with growing gaps
+  downSince = millis();
   if (configured()) connect();
   configTzTime(cfg::kFallbackTz, cfg::kNtp1, cfg::kNtp2, cfg::kNtp3);
 }
 
 void maintain() {
-  if (configured() && !connected() && millis() - lastAttempt > kReconnectMs) {
-    Serial.println("[net] Wi-Fi reconnecting");
+  if (configured() && !connected() && millis() - lastAttempt > retryGapMs()) {
+    Serial.printf("[net] Wi-Fi reconnecting (try %u)\n", attempts + 1);
     connect();
   }
+}
+
+WifiStatus wifiStatus() {
+  WifiStatus s;
+  s.reason = lastReason;
+  s.down_since_ms = downSince;
+  if (!configured()) {
+    s.state = problems::Wifi::kNotConfigured;
+  } else if (connected()) {
+    s.state = problems::Wifi::kConnected;
+    s.rssi = static_cast<int8_t>(WiFi.RSSI());
+  } else if (s.reason == 0) {
+    s.state = problems::Wifi::kJoining;
+  } else {
+    s.state = problems::wifiFor(s.reason, everUp);
+    const uint32_t since = millis() - lastAttempt;
+    const uint32_t gap = retryGapMs();
+    s.retry_in_s = since < gap ? (gap - since + 999) / 1000 : 0;
+  }
+  return s;
+}
+
+void resetWifi() {
+  Serial.println("[net] resetting Wi-Fi");
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  delay(500);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(false);
+  attempts = 0;
+  if (configured()) connect();
 }
 
 bool configured() { return secrets::kWifiSsid[0] != '\0'; }

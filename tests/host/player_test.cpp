@@ -12,7 +12,10 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <random>
 #include <string>
+
+#include <esp_heap_caps.h>
 
 #include <Arduino.h>
 
@@ -400,6 +403,60 @@ std::map<std::string, std::function<void()>> scenarios = {
        CHECK(std::string(player::summary().text) == "token refused (401)");
        run(15000);
        CHECK(took(Kind::kPlaylist));  // and it keeps asking
+     }},
+
+    {"soak_hours_of_flaky_answers_without_leaking",
+     [] {
+       // Six hours on a three-item playlist, the network task answering at random: data,
+       // 304s, 503s, no answer, the odd 401 or 500, new playlists, interruptions coming and
+       // going, and a half-hour outage in which nothing answers. Every request is
+       // answered (as the real network task does). Memory must come back, and it must keep
+       // playing.
+       std::mt19937 rng(20261129);
+       auto pick = [&](int n) { return static_cast<int>(rng() % n); };
+       player::begin();
+       size_t baseline = 0;
+       uint32_t shownTicks = 0, ticks = 0, requests = 0;
+       const uint32_t kTick = 250;
+       const uint32_t hours = 6;
+       for (uint32_t t = 0; t < hours * 3600 * 1000; t += kTick) {
+         const bool outage = t >= 2 * 3600 * 1000 && t < 2 * 3600 * 1000 + 1800 * 1000;
+         while (!fetcher::sent.empty()) {
+           const player::Request r = fetcher::sent.front();
+           fetcher::sent.pop_front();
+           requests++;
+           const int roll = outage ? 100 : pick(100);
+           if (r.kind == Kind::kPlaylist) {
+             if (roll < 60) answerPlaylist(nullptr, 304);
+             else if (roll < 80) answerPlaylist(playlist({{"itm_a", 10}, {"itm_b", 7}, {"itm_c", 5}}, "Everyday"));
+             else if (roll < 85) answerPlaylist(playlist({{"itm_a", 10}, {"itm_d", 8}}, "Short"));
+             else if (roll < 90) answerPlaylist(nullptr, 401);
+             else answerPlaylist(nullptr, -1);
+           } else {
+             if (roll < 50) answerView(r.item_id, 200, view(r.item_id, "news"));
+             else if (roll < 75) answerView(r.item_id, 304);
+             else if (roll < 85) answerView(r.item_id, 503);
+             else if (roll < 88) answerView(r.item_id, 500);
+             else answerView(r.item_id, -1);
+           }
+         }
+         if (!outage && pick(2000) == 0) {
+           answerInterruptions(interruptions({{"int_x", now() - 5, now() + 60 + pick(600), 5 + pick(10), 60}}));
+         }
+         if (player::tick()) shownTicks++;
+         ticks++;
+         g_millis += kTick;
+         if (t == 3600 * 1000) baseline = heap_caps_live_count();  // after an hour, all settled
+       }
+       // Let it wind down: everything answered, then compare.
+       run(100);
+       const size_t live = heap_caps_live_count();
+       printf("  %u requests in %u h; drawing %u%% of the time; %zu blocks live (%zu after the first hour)\n",
+              requests, hours, shownTicks * 100 / ticks, live, baseline);
+       CHECK(live <= baseline + 8);           // no leak: at most one more playlist's worth of blocks
+       CHECK(shownTicks * 100 / ticks >= 60);  // the outage is a twelfth of it
+       CHECK(requests / hours < 3600);         // under one request a second on average
+       CHECK(player::summary().state == player::State::kPlaying);
      }},
 };
 

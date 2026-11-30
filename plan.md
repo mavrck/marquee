@@ -450,7 +450,10 @@ Adding a component: catalog entry first (in marquee-templates), then the impleme
 6. **API adoption:** the API uses the generated PHP from a marquee-templates tag in place
    of the hand-written contract parts of `app/Templates`.
 7. **Hardening:** memory watermark in the status line, Wi-Fi and API outage recovery, long
-   soak test.
+   soak test. **Done 2026-11-30** on the desktop: watchdog, backoff, Wi-Fi resets and
+   last-resort restarts with the reason kept, memory and stack watermarks, clearer status
+   screen, and a six-hour soak test (an 18-hour run held steady at 10 to 14 live blocks).
+   Still to do: a soak test on the panels.
 
 The previewer (firmware components compiled to WebAssembly, on the API's roadmap) builds
 on the same generated code later.

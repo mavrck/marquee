@@ -5,16 +5,22 @@
 // Settings are in marquee.config.toml, Wi-Fi and the device token in secrets.toml.
 // Build and upload with ./build.sh (see README.md).
 //
-// Two tasks:
+// Two tasks, both under a watchdog (src/core/health):
 //   - core 1 (loop): the player decides what's on screen and draws it; never waits on
-//     the network. When it has nothing to show, the status screen is shown instead.
-//   - core 0 (networkTask): Wi-Fi, the clock, and every API request (src/player/fetcher).
+//     the network. When it has nothing to show, the status screen says why.
+//   - core 0 (networkTask): Wi-Fi, the clock, every API request (src/player/fetcher), and
+//     recovery from long outages (src/core/recovery).
 
+#include "src/assets/assets.h"
 #include "src/core/api.h"
 #include "src/core/display.h"
+#include "src/core/health.h"
 #include "src/core/net.h"
+#include "src/core/problems.h"
+#include "src/core/recovery.h"
 #include "src/core/status_screen.h"
 #include "src/generated/config.h"
+#include "src/generated/secrets.h"
 #include "src/player/fetcher.h"
 #include "src/player/player.h"
 #include "src/version.h"
@@ -23,55 +29,116 @@ namespace {
 
 constexpr uint32_t kStatusRedrawMs = 250;
 constexpr uint32_t kSerialStatusMs = 30000;
+constexpr uint32_t kRecoveryCheckMs = 1000;
 
-// Wi-Fi and clock state, written by the network task and read by loop(), under lock.
+TaskHandle_t networkTaskHandle = nullptr;
+char server[96] = "";
+
+// What the network task knows about Wi-Fi and the clock, read by loop(), under lock.
+struct NetState {
+  net::WifiStatus wifi;
+  char ip[16] = "";
+  bool clock_set = false;
+};
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-status_screen::State shared;
+NetState shared;
 
-void publish(const status_screen::State& s) {
+void publish(const NetState& s) {
   taskENTER_CRITICAL(&lock);
   shared = s;
   taskEXIT_CRITICAL(&lock);
 }
 
-status_screen::State snapshot() {
+NetState netState() {
   taskENTER_CRITICAL(&lock);
-  status_screen::State s = shared;
+  NetState s = shared;
   taskEXIT_CRITICAL(&lock);
   return s;
 }
 
 void networkTask(void*) {
-  status_screen::State s;
+  health::watchThisTask();
+  recovery::Policy policy;
+  uint32_t lastCheck = 0;
   for (;;) {
+    health::feed();
     net::maintain();
-    s.wifi_configured = net::configured();
-    s.wifi_connected = net::connected();
-    if (s.wifi_connected) net::localIp(s.ip, sizeof s.ip);
+
+    NetState s;
+    s.wifi = net::wifiStatus();
+    const bool connected = s.wifi.state == problems::Wifi::kConnected;
+    if (connected) net::localIp(s.ip, sizeof s.ip);
     s.clock_set = net::clockSet();
     publish(s);
-    if (s.wifi_connected && api::hasToken()) fetcher::service();
+
+    fetcher::service(connected && api::hasToken(), api::hasToken() ? "no Wi-Fi" : "no device token");
+
+    if (millis() - lastCheck >= kRecoveryCheckMs) {
+      lastCheck = millis();
+      const api_health::Health api = fetcher::health();
+      recovery::Inputs in;
+      in.now_ms = millis();
+      in.wifi_configured = net::configured();
+      in.wifi_connected = connected;
+      in.wifi_down_since_ms = s.wifi.down_since_ms;
+      in.server_unreachable = api.unreachable();
+      in.server_unreachable_since_ms = api.failing_since_ms;
+      in.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      const recovery::Decision d = policy.decide(in);
+      if (d.action == recovery::Action::kResetWifi) {
+        Serial.printf("[recovery] %s: resetting Wi-Fi\n", d.reason);
+        net::resetWifi();
+      } else if (d.action == recovery::Action::kRestart) {
+        health::restart(d.reason);
+      }
+    }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
 
-// The status screen, with the player's view of the API.
-status_screen::State statusState() {
-  status_screen::State s = snapshot();
-  if (!api::hasToken()) {
-    s.api = status_screen::Api::kNoToken;
-  } else if (!s.wifi_connected) {
-    s.api = status_screen::Api::kWaiting;
-  } else {
-    const player::Summary p = player::summary();
-    snprintf(s.api_text, sizeof s.api_text, "%s", p.text);
-    switch (p.state) {
-      case player::State::kLoading: s.api = status_screen::Api::kBusy; break;
-      case player::State::kError: s.api = status_screen::Api::kError; break;
-      default: s.api = status_screen::Api::kInfo; break;
-    }
-  }
+problems::Snapshot snapshot(const NetState& n) {
+  problems::Snapshot s;
+  s.now_ms = millis();
+  s.wifi = n.wifi.state;
+  s.wifi_reason = n.wifi.reason;
+  s.wifi_retry_in_s = n.wifi.retry_in_s;
+  s.ssid = secrets::kWifiSsid;
+  s.has_token = api::hasToken();
+  s.server = server;
+  s.api = fetcher::health();
+  s.player = player::summary();
   return s;
+}
+
+void drawStatus(const NetState& n, const problems::Snapshot& snap) {
+  status_screen::Footer f;
+  f.wifi_connected = n.wifi.state == problems::Wifi::kConnected;
+  snprintf(f.ip, sizeof f.ip, "%s", n.ip);
+  f.rssi = n.wifi.rssi;
+  f.clock_set = n.clock_set;
+  f.note = health::uptimeS() < 600 ? health::startNote() : "";  // for the first 10 minutes
+  status_screen::draw(display::canvas(), display::area(), problems::describe(snap), f);
+  display::present();
+}
+
+void printStatus(const NetState& n, const problems::Snapshot& snap) {
+  const health::Memory m = health::memory();
+  const uint32_t up = health::uptimeS();
+  const problems::Message msg = problems::describe(snap);
+  char wifi[32];
+  if (n.wifi.state == problems::Wifi::kConnected) snprintf(wifi, sizeof wifi, "up %d dBm", n.wifi.rssi);
+  else snprintf(wifi, sizeof wifi, "down (reason %u)", n.wifi.reason);
+  char api[48];
+  if (snap.api.failing()) snprintf(api, sizeof api, "failing x%u, last %d", snap.api.failures_in_a_row, snap.api.last_status);
+  else snprintf(api, sizeof api, "%s", snap.api.ever_ok ? "ok" : "not yet");
+  Serial.printf(
+      "[status] up %luh%02lum | Wi-Fi %s | clock %s | API %s | %s: %s | showing %s | logos %u | "
+      "internal %lu free, min %lu, largest %lu | PSRAM %lu free, min %lu | stack left: loop %u, network %u\n",
+      (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60), wifi, n.clock_set ? "set" : "not set", api,
+      msg.headline, msg.detail, snap.player.showing[0] ? snap.player.showing : "-",
+      (unsigned)assets::count(), (unsigned long)m.free_internal, (unsigned long)m.min_internal,
+      (unsigned long)m.largest_internal, (unsigned long)m.free_psram, (unsigned long)m.min_psram,
+      (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)uxTaskGetStackHighWaterMark(networkTaskHandle));
 }
 
 }  // namespace
@@ -80,18 +147,19 @@ void setup() {
   Serial.begin(115200);
   Serial.printf("\nMarquee %s, %dx%d, API %s, templates %s\n", kFirmwareVersion, cfg::kWidth, cfg::kHeight,
                 cfg::kApiBaseUrl, cfg::kTemplatesVersion);
+  problems::hostOf(cfg::kApiBaseUrl, server, sizeof server);
 
   if (!display::begin()) {
     Serial.println("Display init failed (not enough memory?)");
     while (true) delay(1000);
   }
-  status_screen::draw(display::canvas(), statusState());
-  display::present();
+  health::begin();  // after the display: starting the panels can take a while
+  drawStatus(netState(), snapshot(netState()));
 
   net::begin();
   player::begin();
   // HTTPS needs a generous stack. Core 0, so drawing on core 1 is never held up.
-  xTaskCreatePinnedToCore(networkTask, "network", 16384, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(networkTask, "network", 16384, nullptr, 1, &networkTaskHandle, 0);
 
   Serial.printf("Free: %lu internal, %lu PSRAM\n", (unsigned long)ESP.getFreeHeap(),
                 (unsigned long)ESP.getFreePsram());
@@ -100,23 +168,20 @@ void setup() {
 void loop() {
   static uint32_t lastStatus = 0, lastSerial = 0;
   const uint32_t now = millis();
+  health::feed();
+
+  const NetState n = netState();
+  const problems::Snapshot snap = snapshot(n);
+  player::setWarning(problems::contentMayBeStale(snap, now - n.wifi.down_since_ms));
 
   if (!player::tick() && now - lastStatus >= kStatusRedrawMs) {
     lastStatus = now;
-    status_screen::draw(display::canvas(), statusState());
-    display::present();
+    drawStatus(n, snap);
   }
 
   if (now - lastSerial >= kSerialStatusMs) {
     lastSerial = now;
-    const status_screen::State s = statusState();
-    const player::Summary p = player::summary();
-    Serial.printf("[status] Wi-Fi %s | clock %s | %s | showing %s | free %lu internal (largest %lu), %lu PSRAM\n",
-                  s.wifi_connected ? "up" : "down", s.clock_set ? "set" : "not set", p.text,
-                  p.showing[0] ? p.showing : "-",
-                  (unsigned long)ESP.getFreeHeap(),
-                  (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-                  (unsigned long)ESP.getFreePsram());
+    printStatus(n, snap);
   }
 
   delay(1);
