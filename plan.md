@@ -437,9 +437,10 @@ Adding a component: catalog entry first (in marquee-templates), then the impleme
    screen, Wi-Fi + NTP, HTTPS with PSRAM TLS (production is HTTPS). **Done 2026-11-29**
    (compiles; not yet tried on the panels).
 3. **API client:** playlist, views, interruptions, assets; ETags; generous timeouts; 401 /
-   429 handling; serial logging.
+   429 handling; serial logging. **Done 2026-11-29.**
 4. **Player:** placeholder rendering (template name + countdown), real durations,
-   prefetch, stale and skip rules, interruptions cutting in, brightness 0.
+   prefetch, stale and skip rules, interruptions cutting in, brightness 0. **Done 2026-11-29** (tested on a desktop
+   computer, with real components in place of placeholders; not yet on the panels).
 5. **Components and generated layouts**, simplest first to prove the pipeline end to end:
    `message.scroll` and `alert`, then `clock.cities`, `weather.today`, `weather.forecast`,
    `monitor.site`, `news.headlines`.

@@ -13,7 +13,7 @@ env:
 
 jobs:
   host:
-    name: Components match the previews
+    name: Desktop tests (components match the previews; the player)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +28,7 @@ jobs:
       - name: Configure (fetches marquee-templates)
         run: python3 tools/configure.py
 
-      - name: Draw every preview with the firmware's components and compare
+      - name: Components against the previews, and the player's scenarios
         run: python3 tests/host/run.py
 
   esp32:

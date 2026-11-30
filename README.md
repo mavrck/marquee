@@ -6,11 +6,11 @@ tells it to. The templates it draws come from
 [marquee-templates](https://github.com/mavrck/marquee-templates). The design is in
 [plan.md](plan.md).
 
-**Status:** skeleton. It starts the panels, joins Wi-Fi, sets the clock and checks that the
-API knows this device, and shows all that on a status screen. The first components
-(`text.label`, `text.scroll`, `text.wrap`, `bar.color`, enough for `message.scroll` and
-`alert`) are written and tested against the previews; the playlist player that uses them
-comes next.
+**Status:** plays the screen's playlist and its interruptions, for the templates that have
+components so far: `message.scroll` and `alert` (`text.label`, `text.scroll`, `text.wrap`,
+`bar.color`). Other templates in a playlist are skipped, and the server leaves them out
+anyway (the firmware's `X-Matrix-Templates` lists only what it can draw). Tested on a
+desktop computer; not yet run on the panels.
 
 ## Setup
 
@@ -63,11 +63,20 @@ To build against a marquee-templates checkout you're changing, without editing t
 python3 tests/host/run.py
 ```
 
-Draws every preview in marquee-templates (`previews/*.json`: each layout with each example
-at each display size) with the firmware's own components on your computer, and checks
-every pixel against what the previewer drew. So the previews show what the panels will,
-and a component that drifts from the rules in `components.yaml` fails here, not on the
-wall. Run `./build.sh` (or `tools/configure.py`) first; it needs a C++ compiler and finds
+Runs on your computer, with desktop stand-ins for Arduino and the panels:
+
+- **Previews:** draws every preview in marquee-templates (`previews/*.json`: each layout
+  with each example at each display size) with the firmware's own components, and checks
+  every pixel against what the previewer drew. So the previews show what the panels will,
+  and a component that drifts from the rules in `components.yaml` fails here, not on the
+  wall.
+- **The player:** `tests/host/player_test.cpp` runs the real player against a clock, display
+  and network it controls, one scenario per process: items in order for their durations,
+  prefetching, the playlist taken up at the end of a cycle, 503 / 404 / stale-data rules,
+  interruptions cutting in and taking turns, no playlist, nothing to show, a refused token.
+  `VERBOSE=1 build/host/player_test <scenario>` shows the player's log.
+
+Run `./build.sh` (or `tools/configure.py`) first; it needs a C++ compiler and finds
 ArduinoJson and Adafruit GFX like the Arduino IDE does (or `ARDUINOJSON_DIR` /
 `ADAFRUIT_GFX_DIR`).
 
@@ -86,13 +95,33 @@ compiles the firmware for the Matrix Portal S3 with the core and library version
 
 To use your own templates or theme, fork marquee-templates and point `[templates]` at it.
 
+## How it plays
+
+Two tasks: the player draws on core 1 and never waits on the network; the network task on
+core 0 makes every request (`src/player/fetcher`) and hands parsed results over through a
+queue. The player follows the device loop in the API's `docs/api.md`:
+
+- The playlist is fetched again as each cycle's last item starts, and taken up when the
+  next cycle begins. Its screen sets brightness (0 turns the panels off), time zone and
+  clock format.
+- Each item's data is fetched while the item before it shows. At its start: 200 or 304
+  shows it, 503 skips it, 404 fetches the playlist again and skips it, and other failures
+  show the last good data if it's younger than the playlist's `max_stale_s`. Durations are
+  kept; if data is late, the last frame stays up until it arrives (or the request times
+  out). If every item is skipped, the status screen says so and it tries again in 15 s.
+- Interruptions are polled every `interruptions_poll_s`. One that's due cuts in, the item
+  it interrupted is skipped, and it comes back every `repeat_every_s` until it expires;
+  several take turns, soonest to expire first. They need the clock set.
+- Moving content is redrawn about every 16 ms, content with a clock each second, the rest
+  once.
+
 ## The status screen
 
 | Line | Shows |
 |---|---|
 | Wi-Fi | Not set up, joining, or the IP address |
 | Time | The local time once NTP (or the API's `Date` header) has set the clock |
-| API | This device's screen and its size, once `GET /api/v1/screen` answers; otherwise the problem (no token, token refused, a connection error) |
+| API | The screen and playlist playing, or what's wrong: no token, token refused, no playlist (with the server's reason), nothing to show, a connection error |
 | last | Display size and the templates version built in |
 
 The serial port prints a status line every 30 seconds, with free internal RAM, its largest
@@ -111,11 +140,15 @@ src/core/
   display.*              panels, the full-screen canvas in PSRAM, brightness
   net.*                  Wi-Fi, NTP and the Date-header fallback, HTTPS buffers in PSRAM
   api.*                  authenticated GETs with ETags, JSON parsed into PSRAM
-  status_screen.*        what's shown before there's anything else to show
+  status_screen.*        what's shown when there's nothing else to show
+src/player/
+  model.*                the playlist, items' content and interruptions, parsed, in PSRAM
+  fetcher.*              the network side: requests, parsing, interruption polling
+  player.*               what's on screen and for how long
 src/components/          the components in marquee-templates' components.yaml
   text.*                 font measuring, clipped drawing and font fitting, for the text components
   text_label.cpp, text_scroll.cpp, text_wrap.cpp, bar_color.cpp
-tests/host/              the components drawn on a desktop computer and checked against the previews
+tests/host/              desktop tests: components against the previews, the player against scenarios
 src/generated/           written by configure.py (ignored)
 src/templates/           copied from marquee-templates by configure.py (ignored)
 ```

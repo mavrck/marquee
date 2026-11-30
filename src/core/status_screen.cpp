@@ -60,14 +60,14 @@ void draw(mt::Canvas& c, const State& s) {
     case Api::kWaiting:
       line(c, 3, "API   ", "waiting for Wi-Fi", mt::theme::kTextMuted);
       break;
-    case Api::kChecking:
-      line(c, 3, "API   ", "connecting...", mt::theme::kTextPrimary);
+    case Api::kBusy:
+      line(c, 3, "API   ", s.api_text, mt::theme::kTextPrimary);
       break;
-    case Api::kOk:
-      line(c, 3, "API   ", s.screen_name, mt::theme::kStatusUp);
+    case Api::kInfo:
+      line(c, 3, "API   ", s.api_text, mt::theme::kStatusUp);
       break;
     case Api::kError:
-      line(c, 3, "API   ", s.api_error, mt::theme::kStatusDown);
+      line(c, 3, "API   ", s.api_text, mt::theme::kStatusDown);
       break;
   }
 

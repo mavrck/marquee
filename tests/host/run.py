@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Checks the firmware's components draw exactly what marquee-templates' previews show.
+"""Runs the firmware's desktop tests:
 
-Builds tests/host/check_previews.cpp with the components (src/components), the template
-code configure.py copied into src/templates, a desktop stand-in for Adafruit GFX's canvas,
-and the real ArduinoJson and Adafruit GFX fonts; then runs it on every preview JSON in the
-configured marquee-templates checkout.
+- check_previews: draws every preview in the configured marquee-templates checkout with
+  the firmware's components, and checks every pixel matches what the previewer drew.
+- player_test: the playlist player against stand-ins for the clock, display and network,
+  one process per scenario.
+
+Both build with the template code configure.py copied into src/templates, desktop
+stand-ins for Arduino, the ESP32 heap and Adafruit GFX's canvas (tests/host/stubs), and the
+real ArduinoJson and Adafruit GFX fonts.
 
 Run ./build.sh (or tools/configure.py) first. Libraries are found in the Arduino IDE's
 libraries folder, or ARDUINOJSON_DIR / ADAFRUIT_GFX_DIR. Needs a C++17 compiler (CXX,
@@ -50,16 +54,28 @@ def main() -> int:
 
     out = ROOT / "build" / "host"
     out.mkdir(parents=True, exist_ok=True)
-    binary = out / "check_previews"
-    sources = [ROOT / "tests/host/check_previews.cpp", *sorted((ROOT / "src/components").glob("*.cpp")),
-               ROOT / "src/templates/mt_theme.cpp"]
-    subprocess.run(
-        [compiler, "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-         "-I", str(ROOT / "tests/host/stubs"), "-I", str(gfx), "-I", str(arduinojson / "src"),
-         "-I", str(ROOT / "src/templates"), *map(str, sources), "-o", str(binary)],
-        check=True,
-    )
-    return subprocess.run([str(binary), *map(str, previews)]).returncode
+    flags = [compiler, "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+             "-I", str(ROOT / "tests/host/stubs"), "-I", str(gfx), "-I", str(arduinojson / "src"),
+             "-I", str(ROOT / "src/templates")]
+    shared = [*sorted((ROOT / "src/components").glob("*.cpp")), ROOT / "src/templates/mt_theme.cpp"]
+
+    def build(name: str, sources: list[Path]) -> Path:
+        binary = out / name
+        subprocess.run([*flags, *map(str, sources), "-o", str(binary)], check=True)
+        return binary
+
+    failed = 0
+    print("Previews drawn with the firmware's components:", flush=True)
+    previews_check = build("check_previews", [ROOT / "tests/host/check_previews.cpp", *shared])
+    failed += subprocess.run([str(previews_check), *map(str, previews)]).returncode != 0
+
+    print("\nThe player:", flush=True)
+    player_test = build("player_test", [ROOT / "tests/host/player_test.cpp", ROOT / "src/player/player.cpp",
+                                        ROOT / "src/player/model.cpp", *shared])
+    names = subprocess.run([str(player_test), "--list"], capture_output=True, text=True, check=True).stdout.split()
+    for name in names:
+        failed += subprocess.run([str(player_test), name]).returncode != 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
