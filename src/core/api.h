@@ -30,4 +30,7 @@ Result getBytes(const char* path, uint8_t* out, size_t size);
 // Whether a device token is set in secrets.toml.
 bool hasToken();
 
+// Whether a server (api_url) is set in secrets.toml.
+bool hasServer();
+
 }  // namespace api

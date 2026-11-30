@@ -39,6 +39,7 @@ struct Snapshot {
   uint32_t wifi_retry_in_s = 0;
   const char* ssid = "";
   bool has_token = false;
+  bool has_server = false;        // api_url set in secrets.toml
   const char* server = "";        // the API's host name
   api_health::Health api;
   player::Summary player;

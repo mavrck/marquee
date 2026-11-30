@@ -71,7 +71,8 @@ void networkTask(void*) {
     s.clock_set = net::clockSet();
     publish(s);
 
-    fetcher::service(connected && api::hasToken(), api::hasToken() ? "no Wi-Fi" : "no device token");
+    const char* offline = !api::hasServer() ? "no server" : !api::hasToken() ? "no device token" : "no Wi-Fi";
+    fetcher::service(connected && api::hasServer() && api::hasToken(), offline);
 
     if (millis() - lastCheck >= kRecoveryCheckMs) {
       lastCheck = millis();
@@ -104,6 +105,7 @@ problems::Snapshot snapshot(const NetState& n) {
   s.wifi_retry_in_s = n.wifi.retry_in_s;
   s.ssid = secrets::kWifiSsid;
   s.has_token = api::hasToken();
+  s.has_server = api::hasServer();
   s.server = server;
   s.api = fetcher::health();
   s.player = player::summary();
@@ -146,8 +148,8 @@ void printStatus(const NetState& n, const problems::Snapshot& snap) {
 void setup() {
   Serial.begin(115200);
   Serial.printf("\nMarquee %s, %dx%d, API %s, templates %s\n", kFirmwareVersion, cfg::kWidth, cfg::kHeight,
-                cfg::kApiBaseUrl, cfg::kTemplatesVersion);
-  problems::hostOf(cfg::kApiBaseUrl, server, sizeof server);
+                api::hasServer() ? secrets::kApiBaseUrl : "(none)", cfg::kTemplatesVersion);
+  problems::hostOf(secrets::kApiBaseUrl, server, sizeof server);
 
   if (!display::begin()) {
     Serial.println("Display init failed (not enough memory?)");

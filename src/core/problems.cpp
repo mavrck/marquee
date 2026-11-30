@@ -47,6 +47,10 @@ Message describe(const Snapshot& s) {
     set(m, Level::kError, "Wi-Fi not set up", "Add wifi_ssid and wifi_password to secrets.toml, then upload again.");
     return m;
   }
+  if (!s.has_server) {
+    set(m, Level::kError, "No server set up", "Add api_url (your Marquee server) to secrets.toml, then upload again.");
+    return m;
+  }
   if (!s.has_token) {
     set(m, Level::kError, "No device token", "Add device_token to secrets.toml, then upload again.");
     return m;

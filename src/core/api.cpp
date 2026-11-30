@@ -30,6 +30,8 @@ JsonDocument newDocument() { return JsonDocument(&psram); }
 
 bool hasToken() { return secrets::kDeviceToken[0] != '\0'; }
 
+bool hasServer() { return secrets::kApiBaseUrl[0] != '\0'; }
+
 namespace {
 
 // One request: connects, sends the device's headers, and hands the response to read()
@@ -38,7 +40,7 @@ template <typename Read>
 Result request(const char* path, const char* etag, const char* accept, Read read) {
   Result result;
   char url[256];
-  snprintf(url, sizeof url, "%s%s", cfg::kApiBaseUrl, path);
+  snprintf(url, sizeof url, "%s%s", secrets::kApiBaseUrl, path);
   const bool https = strncmp(url, "https://", 8) == 0;
 
   NetworkClientSecure secure;

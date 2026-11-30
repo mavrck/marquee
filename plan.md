@@ -262,7 +262,8 @@ components as they are (see [Contract and presentation](#contract-and-presentati
 
 **`marquee.config.toml`** (committed; what someone edits to set up a build): panels
 (size, how many in a row, panel clock, starting brightness), board preset and pin
-overrides, the API (`base_url`, `timeout_s`, `interruptions_poll_s`), NTP servers and a
+overrides, the API (`timeout_s`, `interruptions_poll_s`; the server's address, `api_url`,
+is in `secrets.toml`, so nobody builds against someone else's server), NTP servers and a
 fallback time zone, and where templates come from (`git` + `ref`, or `path`) and which
 theme. See the file itself and the README.
 

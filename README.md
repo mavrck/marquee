@@ -24,11 +24,12 @@ desktop computer; not yet run on the panels.
 
    You also need Python 3.11 or later and git.
 
-2. Check `marquee.config.toml`: panel count, the API's address, where templates come from.
+2. Check `marquee.config.toml`: panel count, where templates come from.
 
-3. Copy `secrets.example.toml` to `secrets.toml` and fill in the Wi-Fi name and password and
-   the device's token (shown once when you add the device in the web UI). git ignores
-   `secrets.toml`.
+3. Copy `secrets.example.toml` to `secrets.toml` and fill in your Marquee server's address
+   (`api_url`: run your own [marquee-api](https://github.com/mavrck/marquee-api); there's no
+   shared one), the Wi-Fi name and password, and the device's token (shown once when you
+   add the device in the web UI). git ignores `secrets.toml`.
 
 ## Building
 
@@ -93,9 +94,12 @@ compiles the firmware for the Matrix Portal S3 with the core and library version
 |---|---|
 | `[display]` | Panel size and how many are chained in a row (one row only, so far), panel clock, brightness until the API sets it |
 | `[board]` | `preset = "matrixportal_s3"` (pins, buttons, status LED); `[board.pins]` overrides HUB75 pins |
-| `[api]` | `base_url`; `timeout_s` (generous: the server sleeps when idle); `interruptions_poll_s` (longer lets the server sleep more, but interruptions start later) |
+| `[api]` | `timeout_s` (generous: the server sleeps when idle); `interruptions_poll_s` (longer lets the server sleep more, but interruptions start later) |
 | `[time]` | NTP servers; the POSIX time zone to use until the screen's arrives |
 | `[templates]` | `git` + `ref`, or `path`; `theme` |
+
+The server's address isn't here but in `secrets.toml` (`api_url`), with the Wi-Fi details
+and the token: each display points at its owner's server.
 
 To use your own templates or theme, fork marquee-templates and point `[templates]` at it.
 

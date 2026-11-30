@@ -14,7 +14,7 @@ preset = "matrixportal_s3"  # HUB75 pins, buttons and status LED for the Adafrui
 # [board.pins]              # override individual HUB75 pins: r1, g1, b1, r2, g2, b2, a, b, c, d, e, lat, oe, clk
 
 [api]
-base_url = "https://marquee-production-douhty.laravel.cloud"
+# Which server is in secrets.toml (api_url): yours, not this repository's.
 timeout_s = 20              # generous: the server sleeps when idle and takes a moment to wake
 interruptions_poll_s = 30   # how often to check for interruptions; longer lets the server sleep more
 

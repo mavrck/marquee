@@ -168,6 +168,7 @@ static problems::Snapshot connected() {
   s.wifi = Wifi::kConnected;
   s.ssid = "Office-5G";
   s.has_token = true;
+  s.has_server = true;
   s.server = "marquee.example.com";
   return s;
 }
@@ -192,6 +193,9 @@ static void setupProblemsComeFirst() {
   s.wifi = Wifi::kNotFound;
   m = problems::describe(s);
   CHECK(std::string(m.headline) == "No device token");
+  s.has_server = false;
+  m = problems::describe(s);
+  CHECK(std::string(m.headline) == "No server set up" && has(m.detail, "api_url"));
 }
 
 static void wifiProblemsSayWhatHappened() {

@@ -89,11 +89,9 @@ def read_config(path: Path) -> dict:
     out.update(preset=preset, board=board, pins=pins)
 
     a = config.get("api", {})
-    base_url = need(a, "base_url", str, "[api]").rstrip("/")
-    if not base_url.startswith(("http://", "https://")):
-        raise ConfigError("[api]: base_url must start with http:// or https://")
+    if "base_url" in a:
+        raise ConfigError("[api]: base_url has moved to secrets.toml, as api_url (your own server)")
     out.update(
-        base_url=base_url,
         timeout_s=need(a, "timeout_s", int, "[api]", 1, 120),
         interruptions_poll_s=need(a, "interruptions_poll_s", int, "[api]", 5, 3600),
     )
@@ -116,14 +114,23 @@ def read_config(path: Path) -> dict:
     return out
 
 
+SECRETS = ("api_url", "wifi_ssid", "wifi_password", "device_token")
+
+
 def read_secrets(path: Path) -> tuple[dict, bool]:
     if not path.exists():
-        return {"wifi_ssid": "", "wifi_password": "", "device_token": ""}, False
+        return {k: "" for k in SECRETS}, False
     try:
         secrets = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path.name}: {e}") from None
-    return {k: str(secrets.get(k, "")) for k in ("wifi_ssid", "wifi_password", "device_token")}, True
+    out = {k: str(secrets.get(k, "")) for k in SECRETS}
+    out["api_url"] = out["api_url"].rstrip("/")
+    if out["api_url"] and not out["api_url"].startswith(("http://", "https://")):
+        raise ConfigError(f"{path.name}: api_url must start with https:// (or http://)")
+    if out["api_url"] == "https://marquee.example.com":
+        raise ConfigError(f"{path.name}: api_url is still the example; set it to your Marquee server")
+    return out, True
 
 
 def git(*args: str, cwd: Path | None = None) -> str:
@@ -211,8 +218,7 @@ def write_headers(c: dict, secrets: dict, templates_version: str, templates_dir:
         f"constexpr int kButtonDown = {c['board']['button_down']};",
         f"constexpr int kNeoPixel = {c['board']['neopixel']};",
         f"constexpr int kLed = {c['board']['led']};", "",
-        "// API",
-        f"constexpr const char* kApiBaseUrl = {cstr(c['base_url'])};",
+        "// API (the server itself is in secrets.h)",
         f"constexpr uint32_t kApiTimeoutMs = {c['timeout_s'] * 1000}UL;",
         f"constexpr uint32_t kInterruptionsPollMs = {c['interruptions_poll_s'] * 1000}UL;", "",
         "// Time",
@@ -227,6 +233,7 @@ def write_headers(c: dict, secrets: dict, templates_version: str, templates_dir:
     (gen / "secrets.h").write_text("\n".join([
         banner.format("secrets.toml"),
         "#pragma once", "", "namespace secrets {", "",
+        f"constexpr const char* kApiBaseUrl = {cstr(secrets['api_url'])};",
         f"constexpr const char* kWifiSsid = {cstr(secrets['wifi_ssid'])};",
         f"constexpr const char* kWifiPassword = {cstr(secrets['wifi_password'])};",
         f"constexpr const char* kDeviceToken = {cstr(secrets['device_token'])};", "",
@@ -245,7 +252,7 @@ def main() -> int:
     try:
         config = read_config(ROOT / "marquee.config.toml")
         secrets, found = read_secrets(ROOT / "secrets.toml")
-        missing = [k for k in ("wifi_ssid", "device_token") if not secrets[k]]
+        missing = [k for k in ("api_url", "wifi_ssid", "device_token") if not secrets[k]]
         if missing:
             message = ("secrets.toml not found" if not found else f"secrets.toml has no {' or '.join(missing)}")
             if args.require_secrets:
@@ -259,7 +266,7 @@ def main() -> int:
         return 1
     w = config["panel_width"] * config["panels_x"]
     h = config["panel_height"] * config["panels_y"]
-    print(f"Configured: {w} x {h}, {config['preset']}, API {config['base_url']}")
+    print(f"Configured: {w} x {h}, {config['preset']}, API {secrets['api_url'] or '(none: set api_url in secrets.toml)'}")
     print(f"Templates: {version}, theme {config['templates']['theme']} ({len(copied)} files)")
     return 0
 
