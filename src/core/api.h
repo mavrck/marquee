@@ -23,6 +23,10 @@ JsonDocument newDocument();
 // from the Date header if it isn't set yet.
 Result get(const char* path, JsonDocument& doc, const char* etag = nullptr);
 
+// GET path and read the raw body (an asset's pixels) into out, which holds size bytes.
+// Succeeds (status 200) only when the body is exactly size bytes.
+Result getBytes(const char* path, uint8_t* out, size_t size);
+
 // Whether a device token is set in secrets.toml.
 bool hasToken();
 

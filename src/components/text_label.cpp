@@ -8,7 +8,7 @@
 
 namespace mt {
 
-void draw_text_label(Canvas& canvas, const Rect& area, const TextLabelProps& p, const Frame&) {
+void draw_text_label(Canvas& canvas, const Rect& area, const TextLabelProps& p, const Frame& frame) {
   const char* s = p.text ? p.text : "";
   char upper[256];
   if (p.upper) {
@@ -33,7 +33,7 @@ void draw_text_label(Canvas& canvas, const Rect& area, const TextLabelProps& p, 
   int32_t x = area.x;
   if (p.align == TextLabelAlign::kCenter) x = area.x + text::floorDiv(area.w - w, 2);
   if (p.align == TextLabelAlign::kRight) x = area.x + area.w - w;
-  text::draw(canvas, role, x, text::lineTop(area, text::metrics(role)), s, n, p.color, area);
+  text::draw(canvas, role, x, text::lineTop(area, text::metrics(role)), s, n, p.color, intersect(area, frame.clip));
 }
 
 }  // namespace mt

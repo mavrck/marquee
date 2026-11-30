@@ -443,7 +443,10 @@ Adding a component: catalog entry first (in marquee-templates), then the impleme
    computer, with real components in place of placeholders; not yet on the panels).
 5. **Components and generated layouts**, simplest first to prove the pipeline end to end:
    `message.scroll` and `alert`, then `clock.cities`, `weather.today`, `weather.forecast`,
-   `monitor.site`, `news.headlines`.
+   `monitor.site`, `news.headlines`. **Done 2026-11-29**, with `repeat`, `sequence` and
+   `choose` in the layout format, and the logo cache (all 55 previews match the
+   firmware's components; not yet on the panels). `calendar.page` and `text.rotator` wait
+   for a layout that uses them.
 6. **API adoption:** the API uses the generated PHP from a marquee-templates tag in place
    of the hand-written contract parts of `app/Templates`.
 7. **Hardening:** memory watermark in the status line, Wi-Fi and API outage recovery, long
@@ -454,9 +457,9 @@ on the same generated code later.
 
 ### Open questions
 
-- **Layout expressions:** how much logic a layout may hold. At least `when` (show a
-  component for one setting value) and picking a value (`is_day` → `accent_day` or
-  `accent_night`). Anything more should become a component input.
+- **Layout expressions:** settled for now: conditions (`when` / `unless`, comparisons
+  between values, lists for "all of them"), `choose` to pick between children, formats
+  for text, and keyed lookups. Anything more should become a component input.
 - **What the generated PHP covers:** the API's template classes also hold web UI
   concerns (`presentSettings()`, summaries, field names). Likely a generated base class
   per template plus a hand-written subclass.

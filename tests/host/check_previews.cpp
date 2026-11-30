@@ -11,9 +11,36 @@
 #include <sstream>
 #include <string>
 
+#include <vector>
+
+#include <Arduino.h>
+
+#include "../../src/assets/assets.h"
 #include "mt_renderers.h"
 
+// The Arduino stand-ins (stubs/Arduino.h): the logo cache reads the clock.
+uint32_t g_millis = 0;
+FakeSerial Serial;
+
 namespace {
+
+std::vector<uint8_t> base64(const char* s) {
+  std::vector<uint8_t> out;
+  uint32_t bits = 0;
+  int count = 0;
+  for (; *s; s++) {
+    const char c = *s;
+    int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
+          : c == '+' ? 62 : c == '/' ? 63 : -1;
+    if (v < 0) continue;
+    bits = (bits << 6) | v;
+    if ((count += 6) >= 8) {
+      count -= 8;
+      out.push_back(static_cast<uint8_t>(bits >> count));
+    }
+  }
+  return out;
+}
 
 uint16_t hex565(const char* hex) {
   uint16_t out = 0;
@@ -44,10 +71,23 @@ bool check(const char* path) {
   void* settings = malloc(r->settings_size);
   r->reset(content, settings);
   r->parse_content(doc["content"], content);
+  r->parse_settings(doc["settings"], settings);
+
+  // The logos, as if the network task had downloaded them.
+  assets::clear();
+  for (JsonPairConst a : doc["assets"].as<JsonObjectConst>()) {
+    const std::vector<uint8_t> bytes = base64(a.value()["rgb565le"] | "");
+    std::vector<uint16_t> pixels(bytes.size() / 2);
+    for (size_t i = 0; i < pixels.size(); i++) pixels[i] = bytes[2 * i] | (bytes[2 * i + 1] << 8);
+    assets::put(a.key().c_str(), pixels.data(), a.value()["width"] | 0, a.value()["height"] | 0);
+  }
 
   GFXcanvas16 canvas(w, h);
   mt::Frame frame;
   frame.elapsed_ms = doc["elapsed_ms"] | 0;
+  frame.now = doc["now"] | (int64_t)0;
+  frame.screen_tz = doc["screen"]["timezone_posix"] | "UTC0";
+  frame.clock_24h = doc["screen"]["clock_24h"] | false;
   r->draw(canvas, mt::Rect{0, 0, (int16_t)w, (int16_t)h}, content, settings, frame);
   free(content);
   free(settings);

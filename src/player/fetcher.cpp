@@ -1,10 +1,12 @@
 #include "fetcher.h"
 
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <string.h>
 
+#include "../assets/assets.h"
 #include "../core/api.h"
 #include "../generated/config.h"
 
@@ -187,6 +189,28 @@ void pollInterruptions() {
   respectRateLimit(r);
 }
 
+// Downloads one logo the player is waiting for, if there is one.
+void fetchAsset() {
+  assets::Wanted want;
+  if (!assets::nextWanted(want)) return;
+  const size_t size = static_cast<size_t>(want.width) * want.height * 2;
+  uint8_t* buffer = static_cast<uint8_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!buffer) {
+    assets::put(want.hash, nullptr, 0, 0);
+    return;
+  }
+  api::Result r = api::getBytes(want.path, buffer, size);
+  if (r.ok()) {
+    // rgb565le: the ESP32's own byte order, so the bytes are the pixels.
+    assets::put(want.hash, reinterpret_cast<const uint16_t*>(buffer), want.width, want.height);
+  } else {
+    assets::put(want.hash, nullptr, 0, 0);
+  }
+  Serial.printf("[api] %s -> %d %s\n", want.path, r.status, r.error);
+  heap_caps_free(buffer);
+  respectRateLimit(r);
+}
+
 }  // namespace
 
 void begin() {
@@ -201,6 +225,7 @@ bool nextResult(Result& out) { return xQueueReceive(results, &out, 0) == pdTRUE;
 void service() {
   Request req;
   if (xQueueReceive(requests, &req, 0) == pdTRUE) handle(req);
+  else fetchAsset();
 
   if (!polledOnce || millis() - lastPoll >= cfg::kInterruptionsPollMs) {
     lastPoll = millis();

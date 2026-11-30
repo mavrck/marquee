@@ -57,7 +57,8 @@ def main() -> int:
     flags = [compiler, "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
              "-I", str(ROOT / "tests/host/stubs"), "-I", str(gfx), "-I", str(arduinojson / "src"),
              "-I", str(ROOT / "src/templates")]
-    shared = [*sorted((ROOT / "src/components").glob("*.cpp")), ROOT / "src/templates/mt_theme.cpp"]
+    shared = [*sorted((ROOT / "src/components").glob("*.cpp")), *sorted((ROOT / "src/assets").glob("*.cpp")),
+              ROOT / "src/templates/mt_theme.cpp"]
 
     def build(name: str, sources: list[Path]) -> Path:
         binary = out / name

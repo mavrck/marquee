@@ -30,7 +30,12 @@ JsonDocument newDocument() { return JsonDocument(&psram); }
 
 bool hasToken() { return secrets::kDeviceToken[0] != '\0'; }
 
-Result get(const char* path, JsonDocument& doc, const char* etag) {
+namespace {
+
+// One request: connects, sends the device's headers, and hands the response to read()
+// when the status is 200.
+template <typename Read>
+Result request(const char* path, const char* etag, const char* accept, Read read) {
   Result result;
   char url[256];
   snprintf(url, sizeof url, "%s%s", cfg::kApiBaseUrl, path);
@@ -41,7 +46,7 @@ Result get(const char* path, JsonDocument& doc, const char* etag) {
   if (https) secure.useBuiltinCACertBundle();  // verify the server against the built-in root CAs
 
   HTTPClient http;
-  http.useHTTP10(true);  // no chunked encoding: the body streams straight into the parser
+  http.useHTTP10(true);  // no chunked encoding: the body streams straight out
   http.setTimeout(cfg::kApiTimeoutMs);
   http.setConnectTimeout(cfg::kApiTimeoutMs);
   if (!(https ? http.begin(secure, url) : http.begin(plain, url))) {
@@ -53,7 +58,7 @@ Result get(const char* path, JsonDocument& doc, const char* etag) {
   char auth[160];
   snprintf(auth, sizeof auth, "Bearer %s", secrets::kDeviceToken);
   http.addHeader("Authorization", auth);
-  http.addHeader("Accept", "application/vnd.api+json");
+  http.addHeader("Accept", accept);
   http.addHeader("X-Matrix-Templates", mt::kSupportedTemplates);
   if (etag && etag[0]) http.addHeader("If-None-Match", etag);
   char agent[48];
@@ -74,16 +79,34 @@ Result get(const char* path, JsonDocument& doc, const char* etag) {
   result.retry_after_s = http.header("Retry-After").toInt();
 
   if (result.status == 200) {
-    DeserializationError e = deserializeJson(doc, http.getStream());
-    if (e) {
-      result.status = -2;
-      snprintf(result.error, sizeof result.error, "bad JSON: %s", e.c_str());
-    }
+    read(http, result);
   } else if (result.status != 304) {
     snprintf(result.error, sizeof result.error, "HTTP %d", result.status);
   }
   http.end();
   return result;
+}
+
+}  // namespace
+
+Result get(const char* path, JsonDocument& doc, const char* etag) {
+  return request(path, etag, "application/vnd.api+json", [&](HTTPClient& http, Result& result) {
+    DeserializationError e = deserializeJson(doc, http.getStream());
+    if (e) {
+      result.status = -2;
+      snprintf(result.error, sizeof result.error, "bad JSON: %s", e.c_str());
+    }
+  });
+}
+
+Result getBytes(const char* path, uint8_t* out, size_t size) {
+  return request(path, nullptr, "application/octet-stream", [&](HTTPClient& http, Result& result) {
+    const size_t got = http.getStream().readBytes(out, size);
+    if (got != size || http.getStream().available() > 0) {
+      result.status = -2;
+      snprintf(result.error, sizeof result.error, "asset: %u bytes, expected %u", (unsigned)got, (unsigned)size);
+    }
+  });
 }
 
 }  // namespace api

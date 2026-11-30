@@ -6,10 +6,9 @@ tells it to. The templates it draws come from
 [marquee-templates](https://github.com/mavrck/marquee-templates). The design is in
 [plan.md](plan.md).
 
-**Status:** plays the screen's playlist and its interruptions, for the templates that have
-components so far: `message.scroll` and `alert` (`text.label`, `text.scroll`, `text.wrap`,
-`bar.color`). Other templates in a playlist are skipped, and the server leaves them out
-anyway (the firmware's `X-Matrix-Templates` lists only what it can draw). Tested on a
+**Status:** plays the screen's playlist and its interruptions, with every template in
+marquee-templates: `message.scroll`, `alert`, `clock.cities`, `monitor.site`,
+`weather.today`, `weather.forecast` and `news.headlines`, news logos included. Tested on a
 desktop computer; not yet run on the panels.
 
 ## Setup
@@ -114,6 +113,10 @@ queue. The player follows the device loop in the API's `docs/api.md`:
   several take turns, soonest to expire first. They need the clock set.
 - Moving content is redrawn about every 16 ms, content with a clock each second, the rest
   once.
+- Logos (`image.asset`) come from a cache in PSRAM, by hash (`src/assets`). One the cache
+  doesn't have is drawn as nothing while the network task downloads it from
+  `/api/v1/assets/{hash}`, between other requests; a failed download is tried again after
+  a minute. It holds 24; when full, the one drawn longest ago makes room.
 
 ## The status screen
 
@@ -145,9 +148,11 @@ src/player/
   model.*                the playlist, items' content and interruptions, parsed, in PSRAM
   fetcher.*              the network side: requests, parsing, interruption polling
   player.*               what's on screen and for how long
-src/components/          the components in marquee-templates' components.yaml
+src/components/          the components in marquee-templates' components.yaml (one file each)
   text.*                 font measuring, clipped drawing and font fitting, for the text components
-  text_label.cpp, text_scroll.cpp, text_wrap.cpp, bar_color.cpp
+  shapes.*               lines, circles, rounded rectangles and triangles, as the previewer draws them
+  clock_time.*           the time in another zone, for the clocks
+src/assets/              the logo cache
 tests/host/              desktop tests: components against the previews, the player against scenarios
 src/generated/           written by configure.py (ignored)
 src/templates/           copied from marquee-templates by configure.py (ignored)

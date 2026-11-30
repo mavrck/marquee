@@ -16,6 +16,7 @@ namespace mt {
 void draw_text_scroll(Canvas& canvas, const Rect& area, const TextScrollProps& p, const Frame& frame) {
   const char* s = p.text ? p.text : "";
   const size_t n = strlen(s);
+  const Rect clip = intersect(area, frame.clip);
 
   Font roles[8];
   const uint8_t count = text::candidates(p.font, p.has_min_font, p.min_font, roles);
@@ -31,7 +32,7 @@ void draw_text_scroll(Canvas& canvas, const Rect& area, const TextScrollProps& p
       const int32_t w = text::width(tall[i], s, n);
       if (w <= area.w) {
         const int32_t x = p.align == TextScrollAlign::kCenter ? area.x + text::floorDiv(area.w - w, 2) : area.x;
-        text::draw(canvas, tall[i], x, text::lineTop(area, text::metrics(tall[i])), s, n, p.color, area);
+        text::draw(canvas, tall[i], x, text::lineTop(area, text::metrics(tall[i])), s, n, p.color, clip);
         return;
       }
     }
@@ -41,7 +42,7 @@ void draw_text_scroll(Canvas& canvas, const Rect& area, const TextScrollProps& p
   const int64_t offset = static_cast<int64_t>(frame.elapsed_ms) * p.speed_px_s / 1000;
   const int64_t cycle = area.w + text::width(role, s, n);
   const int32_t x = area.x + area.w - static_cast<int32_t>(cycle > 0 ? offset % cycle : 0);
-  text::draw(canvas, role, x, text::lineTop(area, text::metrics(role)), s, n, p.color, area);
+  text::draw(canvas, role, x, text::lineTop(area, text::metrics(role)), s, n, p.color, clip);
 }
 
 }  // namespace mt

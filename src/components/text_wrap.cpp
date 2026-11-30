@@ -1,5 +1,5 @@
 // text.wrap@1: word-wrapped text, centered vertically, in the largest font that fits in
-// max_lines.
+// max_lines (from the top when none does).
 
 #include <string.h>
 
@@ -62,7 +62,7 @@ size_t wrap(Font role, const char* s, const Word* words, size_t word_count, int3
 
 }  // namespace
 
-void draw_text_wrap(Canvas& canvas, const Rect& area, const TextWrapProps& p, const Frame&) {
+void draw_text_wrap(Canvas& canvas, const Rect& area, const TextWrapProps& p, const Frame& frame) {
   const char* s = p.text ? p.text : "";
   static Word words[kMaxWords];
   static Line lines[kMaxLines];
@@ -73,6 +73,7 @@ void draw_text_wrap(Canvas& canvas, const Rect& area, const TextWrapProps& p, co
   Font role = roles[0];
   size_t line_count = 0;
   int32_t height = 0;
+  bool fits = false;
   for (uint8_t r = 0; r < count; r++) {
     role = roles[r];
     const text::Metrics m = text::metrics(role);
@@ -80,18 +81,21 @@ void draw_text_wrap(Canvas& canvas, const Rect& area, const TextWrapProps& p, co
     height = static_cast<int32_t>(line_count) * (m.cap + m.descent) + (static_cast<int32_t>(line_count) - 1) * kLineGap;
     bool widths_fit = true;
     for (size_t i = 0; i < line_count; i++) widths_fit = widths_fit && lines[i].width <= area.w;
-    if (static_cast<int32_t>(line_count) <= p.max_lines && height <= area.h && widths_fit) break;
+    fits = static_cast<int32_t>(line_count) <= p.max_lines && height <= area.h && widths_fit;
+    if (fits) break;
   }
 
   const text::Metrics m = text::metrics(role);
   const int32_t pitch = m.cap + m.descent + kLineGap;
-  const int32_t top = area.y + text::floorDiv(area.h - height, 2);
+  // Centered; when even the smallest font doesn't fit, from the top, so the end is cut.
+  const int32_t top = fits ? area.y + text::floorDiv(area.h - height, 2) : area.y;
+  const Rect clip = intersect(area, frame.clip);
   const int32_t space = text::width(role, " ", 1);
   for (size_t i = 0; i < line_count; i++) {
     int32_t x = p.align == TextWrapAlign::kCenter ? area.x + text::floorDiv(area.w - lines[i].width, 2) : area.x;
     const int32_t cap_top = top + static_cast<int32_t>(i) * pitch;
     for (uint16_t k = lines[i].first; k <= lines[i].last; k++) {
-      text::draw(canvas, role, x, cap_top, s + words[k].start, words[k].len, p.color, area);
+      text::draw(canvas, role, x, cap_top, s + words[k].start, words[k].len, p.color, clip);
       x += text::width(role, s + words[k].start, words[k].len) + space;
     }
   }
