@@ -9,10 +9,12 @@
 #include <string.h>
 
 #include <string>
+#include <vector>
 
 #include <Arduino.h>
 
 #include "../../src/core/api_health.h"
+#include "../../src/core/bit_weights.h"
 #include "../../src/core/buttons.h"
 #include "../../src/core/problems.h"
 #include "../../src/core/recovery.h"
@@ -341,6 +343,41 @@ static void hostNames() {
   CHECK(std::string(host) == "192.168.1.5");
 }
 
+// ---- bit_weights ----
+
+// How long each bit lights the panel in a frame, following the order the library sends
+// buffers in: 0 to 7, then, for each i above the transition bit, i to 7, 2^(i-T-1) times.
+// A bit lights while the buffer after its own is sent.
+static void colorBitsDoubleInLight() {
+  const int32_t kDepth = 8, kFull = 10240;
+  for (int32_t t = 0; t < kDepth; t++) {
+    std::vector<int32_t> sent;
+    for (int32_t b = 0; b < kDepth; b++) sent.push_back(b);
+    for (int32_t i = t + 1; i < kDepth; i++)
+      for (int32_t n = 0; n < (1 << (i - t - 1)); n++)
+        for (int32_t b = i; b < kDepth; b++) sent.push_back(b);
+    CHECK(static_cast<int32_t>(sent.size()) == bit_weights::passes(kDepth, t));
+    std::vector<int32_t> light(kDepth, 0);
+    for (size_t n = 0; n < sent.size(); n++) {
+      const int32_t shown = sent[n], during = sent[(n + 1) % sent.size()];
+      light[shown] += bit_weights::window(during, t, kFull);
+    }
+    int32_t total = 0;
+    for (int32_t b = 0; b < kDepth; b++) {
+      total += light[b];
+      if (b > 0) CHECK(light[b] >= 2 * light[b - 1] - 4 && light[b] <= 2 * light[b - 1] + 4);
+    }
+    // Compensated, white is as bright as with no window shortened.
+    const double kept = static_cast<double>(total) / (kFull * sent.size());
+    if (t <= 5) {
+      const double white = bit_weights::compensated(70, kDepth, t) * kept;
+      CHECK(white > 69 && white < 71);
+    }
+  }
+  CHECK(bit_weights::scaled(70, 80) == 56 && bit_weights::scaled(0, 80) == 0 && bit_weights::scaled(1, 10) == 1);
+  CHECK(bit_weights::compensated(255, 8, 5) == 255 && bit_weights::compensated(0, 8, 5) == 0);
+}
+
 // ---- buttons ----
 
 using buttons::Event;
@@ -554,6 +591,7 @@ int main() {
   theStatusScreenFitsEveryDisplay();
   theLoadingScreenFitsEveryDisplayAndMoves();
   theEmptyPlaylistScreenFitsEveryDisplay();
+  colorBitsDoubleInLight();
   aTapCountsOnceHoweverItBounces();
   holdingBothForFiveSecondsIsSetupAndNotATap();
   theSetupScreenFitsEveryDisplay();

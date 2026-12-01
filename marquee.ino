@@ -37,6 +37,7 @@ constexpr uint32_t kRecoveryCheckMs = 1000;
 
 TaskHandle_t networkTaskHandle = nullptr;
 char server[96] = "";
+float refreshHz = 0;  // the panels', measured at the start
 
 // What the network task knows about Wi-Fi and the clock, read by loop(), under lock.
 struct NetState {
@@ -185,12 +186,13 @@ void printStatus(const NetState& n, const problems::Snapshot& snap) {
   else snprintf(api, sizeof api, "%s", snap.api.ever_ok ? "ok" : "not yet");
   Serial.printf(
       "[status] up %luh%02lum | Wi-Fi %s | clock %s | API %s | %s: %s | showing %s | logos %u | "
-      "internal %lu free, min %lu, largest %lu | PSRAM %lu free, min %lu | stack left: loop %u, network %u\n",
+      "internal %lu free, min %lu, largest %lu | PSRAM %lu free, min %lu | stack left: loop %u, network %u | refresh %.1f Hz\n",
       (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60), wifi, n.clock_set ? "set" : "not set", api,
       msg.headline, msg.detail, snap.player.showing[0] ? snap.player.showing : "-",
       (unsigned)assets::count(), (unsigned long)m.free_internal, (unsigned long)m.min_internal,
       (unsigned long)m.largest_internal, (unsigned long)m.free_psram, (unsigned long)m.min_psram,
-      (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)uxTaskGetStackHighWaterMark(networkTaskHandle));
+      (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)uxTaskGetStackHighWaterMark(networkTaskHandle),
+      refreshHz);
 }
 
 }  // namespace
@@ -207,6 +209,9 @@ void setup() {
   }
   health::begin();  // after the display: starting the panels can take a while
   drawStatus(netState(), snapshot(netState()));
+  refreshHz = display::measureRefreshHz();
+  Serial.printf("[display] refresh %.1f Hz, transition bit %d, panel clock %.1f MHz\n", refreshHz,
+                display::colorTransitionBit(), 160.0 / cfg::kLcdDiv);
 
   net::begin();
   player::begin();

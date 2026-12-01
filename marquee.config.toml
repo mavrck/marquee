@@ -7,6 +7,8 @@ panel_height = 64
 panels_x = 4                # panels chained in a row (1-4 gives 64 to 256 px wide)
 panels_y = 1                # rows of panels; only 1 is supported so far
 lcd_div = 20                # panel clock = 160 MHz / lcd_div. 16 (10 MHz) gave noise on four panels
+min_refresh_hz = 100        # more: steadier, fewer dark shades. The library overestimates: see the boot log for the real rate
+brightness_scale = 80       # percent, applied to every brightness, so the panels match what Marquee's setting should look like
 brightness = 70             # 0-255, until the first playlist sets it
 
 [board]

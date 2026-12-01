@@ -92,7 +92,7 @@ compiles the firmware for the Matrix Portal S3 with the core and library version
 
 | `marquee.config.toml` | What |
 |---|---|
-| `[display]` | Panel size and how many are chained in a row (one row only, so far), panel clock, brightness until the API sets it |
+| `[display]` | Panel size and how many are chained in a row (one row only, so far), panel clock, target refresh rate, brightness scale, brightness until the API sets it |
 | `[board]` | `preset = "matrixportal_s3"` (pins, buttons, status LED); `[board.pins]` overrides HUB75 pins |
 | `[api]` | `timeout_s` (generous: the server sleeps when idle); `interruptions_poll_s` (longer lets the server sleep more, but interruptions start later) |
 | `[time]` | NTP servers; the POSIX time zone to use until the screen's arrives |

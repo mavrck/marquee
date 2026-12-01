@@ -470,6 +470,9 @@ on the same generated code later.
 - **Interruption polling while dark:** also skip polls while brightness is 0? (The
   interval itself is a build setting; see section 3.)
 - **Buttons:** done: UP and DOWN go to the next and previous item.
+- **Other display sizes on real panels:** test three, two and one panel by setting `panels_x`
+  to 3, 2 and 1 on the four-panel build (the screen's size in Marquee too). Only 256 x 64
+  has been seen on panels; the rest only in previews and desktop tests.
 - **Transitions between playlist items:** a cut for now?
 - **Prototype retirement:** keep the `MatrixTest` sketches as references once their
   drawing code moves into components?

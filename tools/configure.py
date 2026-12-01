@@ -71,6 +71,8 @@ def read_config(path: Path) -> dict:
         "panels_x": need(d, "panels_x", int, "[display]", 1, 8),
         "panels_y": need(d, "panels_y", int, "[display]", 1, 4),
         "lcd_div": need(d, "lcd_div", int, "[display]", 8, 64),
+        "min_refresh_hz": need(d, "min_refresh_hz", int, "[display]", 30, 200),
+        "brightness_scale": need(d, "brightness_scale", int, "[display]", 10, 100),
         "brightness": need(d, "brightness", int, "[display]", 0, 255),
     }
     if out["panels_y"] != 1:
@@ -210,7 +212,9 @@ def write_headers(c: dict, secrets: dict, templates_version: str, templates_dir:
         f"constexpr int kWidth = {width};",
         f"constexpr int kHeight = {height};",
         f"constexpr uint8_t kBrightness = {c['brightness']};",
-        f"constexpr int kLcdDiv = {c['lcd_div']};  // passed to the matrix library as S3_LCD_DIV_NUM", "",
+        f"constexpr int kLcdDiv = {c['lcd_div']};  // passed to the matrix library as S3_LCD_DIV_NUM",
+        f"constexpr int kBrightnessScale = {c['brightness_scale']};  // percent",
+        f"constexpr int kMinRefreshHz = {c['min_refresh_hz']};", "",
         f"// Board: {c['preset']}",
         f"// HUB75 pins in HUB75_I2S_CFG::i2s_pins order: {', '.join(PIN_ORDER)}",
         f"#define MARQUEE_HUB75_PINS {{{pins}}}",

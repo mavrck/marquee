@@ -27,4 +27,11 @@ void present();
 void setBrightness(uint8_t value);
 uint8_t brightness();
 
+// The panels' real refresh rate, timed over 10 frames (the library's own figure is too
+// high). 0 if it couldn't be measured.
+float measureRefreshHz();
+
+// The highest color bit shown only once a frame (see bit_weights.h).
+int colorTransitionBit();
+
 }  // namespace display
