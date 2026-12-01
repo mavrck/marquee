@@ -148,7 +148,25 @@ after an unexpected restart, why it restarted. The first that applies (`src/core
 | Wi-Fi not found / Wi-Fi password refused / Wi-Fi lost / Can't join Wi-Fi | From the ESP32's disconnect reason, with when it tries again |
 | Token refused | The API answered 401: make a new token |
 | Not allowed / Too many requests / Can't reach the server / Server error | 403, 429, no answer (with the error), 5xx |
-| Loading playlist / No playlist / Nothing to show | All's well, but there's nothing to play yet |
+| Loading playlist / No playlist | The first playlist hasn't arrived, or this screen has none |
+| This playlist is currently empty (with the logo) | It has no slides this firmware can draw; checked again every 15 s |
+| Nothing to show | Its slides have no data right now |
+
+For the first 30 seconds after a start, connecting and loading show as a loading screen
+instead: the logo, its blocks moving, and the stage (Wi-Fi, server, playlist, slides). What waiting won't fix still shows at once: missing settings, a refused token, no
+playlist, an empty one or nothing to show.
+
+## Buttons
+
+UP goes to the next item and DOWN to the one before, around the ends of the playlist. Each
+shows for its full duration. An item shown before comes up at once with the data already
+on the board, if that's younger than the playlist's `max_stale_s`; otherwise the last frame
+stays up until its data arrives. Either button ends an interruption. A tap counts when the
+button is let go.
+
+**Setup mode:** hold both for 5 seconds. It shows the Wi-Fi network with a signal meter, the
+IP address, the server (green, or red with the error), what's playing, uptime and free
+memory. Tap either button to go back; the item that was showing starts over.
 
 ## Keeping it running
 
@@ -181,6 +199,8 @@ src/core/
   net.*                  Wi-Fi, NTP and the Date-header fallback, HTTPS buffers in PSRAM
   api.*                  authenticated GETs with ETags, JSON parsed into PSRAM
   status_screen.*        what's shown when there's nothing else to show
+  buttons.*              UP and DOWN: taps, and holding both
+  setup_screen.*         what setup mode shows
   problems.*             what the status screen says
   api_health.*           how the API has been answering, and backing off
   recovery.*             when to reset Wi-Fi or restart

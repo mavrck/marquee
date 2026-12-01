@@ -32,8 +32,12 @@ enum class Wifi : uint8_t {
 // The ESP32's disconnect reason (wifi_err_reason_t) as one of the above.
 Wifi wifiFor(uint8_t reason, bool was_connected);
 
+// How long after a start connecting and loading show as a loading screen, not as problems.
+constexpr uint32_t kStartingS = 30;
+
 struct Snapshot {
   uint32_t now_ms = 0;
+  bool starting = false;          // the board started less than kStartingS ago
   Wifi wifi = Wifi::kJoining;
   uint8_t wifi_reason = 0;
   uint32_t wifi_retry_in_s = 0;
@@ -47,10 +51,14 @@ struct Snapshot {
 
 struct Message {
   Level level = Level::kBusy;
+  bool loading = false;           // show the loading screen, with detail as its stage
+  bool empty_playlist = false;    // show the empty-playlist screen (the logo beside the message)
   char headline[48] = "";
   char detail[160] = "";
 };
 
+// While starting, only what waiting won't fix (missing settings, a refused token) or a real
+// answer (no playlist, nothing to show); otherwise loading.
 Message describe(const Snapshot& s);
 
 // Whether to put a small warning mark over content that's still playing: Wi-Fi or the

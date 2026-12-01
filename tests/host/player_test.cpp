@@ -405,6 +405,145 @@ std::map<std::string, std::function<void()>> scenarios = {
        CHECK(took(Kind::kPlaylist));  // and it keeps asking
      }},
 
+    {"an_empty_playlist_says_so_and_starts_once_it_has_items",
+     [] {
+       player::begin();
+       run(10);
+       took(Kind::kPlaylist);
+       answerPlaylist(playlist({}, "Weather Only"));
+       CHECK(!run(20));
+       CHECK(player::summary().state == player::State::kEmptyPlaylist);
+       CHECK(std::string(player::summary().text) == "Weather Only");
+       run(15000);
+       CHECK(took(Kind::kPlaylist));  // asks every 15 s
+       answerPlaylist(playlist({{"itm_a", 10}}));
+       run(20);
+       CHECK(took(Kind::kView, "itm_a"));  // at once, not at the next check
+       answerView("itm_a", 200, view("itm_a", "a"));
+       run(30);
+       CHECK(showing() == "itm_a");
+     }},
+
+    {"buttons_skip_forward_and_back",
+     [] {
+       startTwoItems();
+       run(1000);
+       player::skip(1);
+       run(10);
+       CHECK(showing() == "itm_b");
+       player::skip(-1);  // its data was used once, but is still here: no wait
+       run(10);
+       CHECK(showing() == "itm_a");
+       CHECK(took(Kind::kView, "itm_a"));  // fetched again for next time
+       answerView("itm_a", 304);
+       player::skip(-1);  // back past the first: the last
+       run(10);
+       CHECK(showing() == "itm_b");
+       run(4900);
+       CHECK(showing() == "itm_b");  // for its full 5 s
+       run(200);
+       CHECK(showing() == "itm_a");
+     }},
+
+    {"buttons_skip_past_what_cannot_be_shown_in_the_same_direction",
+     [] {
+       player::begin();
+       run(10);
+       took(Kind::kPlaylist);
+       answerPlaylist(playlist({{"itm_a", 10}, {"itm_b", 10}, {"itm_c", 10}}));
+       run(10);
+       answerView("itm_a", 200, view("itm_a", "a"));
+       run(30);
+       CHECK(showing() == "itm_a");
+       player::skip(-1);  // to itm_c, not fetched yet
+       run(10);
+       CHECK(took(Kind::kView, "itm_c"));
+       answerView("itm_c", 503);
+       answerView("itm_b", 200, view("itm_b", "b"));
+       run(30);
+       CHECK(showing() == "itm_b");  // on backward, not around to itm_a
+     }},
+
+    {"buttons_do_not_show_data_that_is_too_old",
+     [] {
+       startTwoItems();
+       run(20);
+       player::skip(1);
+       run(10);
+       CHECK(showing() == "itm_b");
+       // itm_a's data is over max_stale_s old: wait for fresh data.
+       fetcher::sent.clear();
+       answerView("itm_a", 200, view("itm_a", "old", now() - 3600));
+       run(10);
+       player::skip(-1);  // uses that answer, as the server just gave it
+       run(10);
+       CHECK(showing() == "itm_a");
+       player::skip(1);
+       run(10);
+       player::skip(-1);
+       run(10);
+       CHECK(showing() != "itm_a");  // used once already, and too old to show again unasked
+     }},
+
+    {"a_button_ends_an_interruption",
+     [] {
+       startTwoItems();
+       run(20);
+       answerInterruptions(interruptions({{"int_x", now() - 5, now() + 3600, 60, 600}}));
+       run(20);
+       CHECK(showing() == "int_x");
+       player::skip(-1);
+       run(10);
+       CHECK(showing() == "itm_a");  // the item it cut into
+       run(1000);
+       CHECK(showing() == "itm_a");
+     }},
+
+    {"after_a_pause_the_item_starts_over",
+     [] {
+       startTwoItems();
+       run(5000);
+       for (int i = 0; i < 60000; i += 10) {  // a minute in setup mode
+         player::pausedTick();
+         g_millis += 10;
+       }
+       player::resume();
+       run(9900);
+       CHECK(showing() == "itm_a");  // its full 10 s again
+       run(200);
+       CHECK(showing() == "itm_b");
+     }},
+
+    {"buttons_do_nothing_without_a_playlist",
+     [] {
+       player::skip(1);
+       player::begin();
+       run(10);
+       player::skip(-1);
+       CHECK(!run(10) && showing().empty());
+     }},
+
+    {"asks_again_soon_when_it_was_offline",
+     [] {
+       player::begin();
+       run(10);
+       CHECK(took(Kind::kPlaylist));
+       player::Result r;
+       r.kind = Kind::kPlaylist;
+       r.status = -1;
+       r.local = true;
+       fetcher::answers.push_back(r);
+       run(900);
+       CHECK(!took(Kind::kPlaylist));
+       run(200);
+       CHECK(took(Kind::kPlaylist));  // a second later, not 15
+       answerPlaylist(nullptr, -1);   // the server itself didn't answer: 15 s
+       run(10000);
+       CHECK(!took(Kind::kPlaylist));
+       run(5000);
+       CHECK(took(Kind::kPlaylist));
+     }},
+
     {"soak_hours_of_flaky_answers_without_leaking",
      [] {
        // Six hours on a three-item playlist, the network task answering at random: data,
@@ -443,6 +582,7 @@ std::map<std::string, std::function<void()>> scenarios = {
          if (!outage && pick(2000) == 0) {
            answerInterruptions(interruptions({{"int_x", now() - 5, now() + 60 + pick(600), 5 + pick(10), 60}}));
          }
+         if (pick(400) == 0) player::skip(pick(2) ? 1 : -1);
          if (player::tick()) shownTicks++;
          ticks++;
          g_millis += kTick;

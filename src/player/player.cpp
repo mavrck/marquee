@@ -15,6 +15,7 @@ namespace player {
 namespace {
 
 constexpr uint32_t kRetryPlaylistMs = 15000;   // no playlist yet, or the last fetch failed
+constexpr uint32_t kRetryLocalMs = 1000;       // ...without asking the server (offline): costs nothing
 constexpr uint32_t kRecheckNoPlaylistMs = 60000;
 constexpr uint32_t kRetryNothingMs = 15000;    // every item was skipped
 constexpr uint32_t kAnimateMs = 16;            // about 60 frames a second for moving content
@@ -39,6 +40,7 @@ char incomingEtag[48] = "";
 bool playlistAwaiting = false;
 uint32_t playlistRequestedMs = 0;
 int playlistStatus = 0;
+bool playlistLocal = false;       // that answer came without asking the server
 char playlistError[64] = "";
 
 Interruptions* interruptions = nullptr;
@@ -59,6 +61,7 @@ uint32_t waitSinceMs = 0;
 View* showing = nullptr;
 View* retired = nullptr;          // replaced while on screen; freed when its showing ends
 const Interruption* showingInterruption = nullptr;
+int step = 1;                     // which way to go on if the item being waited for can't be shown
 int resumeAfter = -1;             // the item an interruption cut into
 uint8_t skippedInARow = 0;
 uint32_t nothingSinceMs = 0;
@@ -159,6 +162,7 @@ void takeResults() {
       case Kind::kPlaylist:
         playlistAwaiting = false;
         playlistStatus = r.status;
+        playlistLocal = r.local;
         copy(playlistError, sizeof playlistError, r.error);
         if (r.status == 200 && r.playlist) {
           freePlaylist(incoming);
@@ -209,14 +213,22 @@ void prefetchAfter(int j) {
   }
 }
 
-Outcome tryStart(int j) {
+// With cached_ok (a button was pressed), recent data already here shows at once, and fresh
+// data is fetched for its next showing.
+Outcome tryStart(int j, bool cached_ok = false) {
   const Item& item = playlist->items[j];
   if (!item.renderer || item.duration_ms == 0) return Outcome::kSkip;
   Entry* e = entryFor(item.id, true);
   if (!e) return Outcome::kSkip;
 
+  const int64_t age = e->view && unixNow() ? unixNow() - e->view->data_as_of : 0;
+  const bool cached = cached_ok && !e->answered && e->view && e->status != 503 && e->status != 404 &&
+                      age <= static_cast<int64_t>(playlist->max_stale_s);
   int status;
-  if (e->awaiting) {
+  if (cached) {
+    status = 304;
+    requestView(item);
+  } else if (e->awaiting) {
     if (millis() - e->requested_ms < kWaitForDataMs) return Outcome::kWait;
     status = -1;  // no answer in time; it may still come, for a later showing
   } else if (!e->answered) {
@@ -257,24 +269,27 @@ void endShowing() {
   retired = nullptr;
 }
 
-// Moves on to the item after `after` (-1: the first), taking up a new playlist when a
-// cycle ends, and skipping what can't be shown.
-void startNext(int after) {
+// Moves on from item `from` (1: to the next, -1: to the one before), taking up a new
+// playlist when a cycle ends, and skipping what can't be shown.
+void move(int from, int direction, bool cached_ok = false) {
   endShowing();
+  step = direction;
   if (!playlist || !playlist->has_playlist || playlist->count == 0) {
     mode = playlist ? Mode::kNothing : Mode::kIdle;
     nothingSinceMs = millis();
     return;
   }
-  int j = after + 1;
+  int j = from + direction;
   for (uint8_t tries = 0; tries <= playlist->count; tries++) {
     if (skippedInARow >= playlist->count) break;  // every item skipped once
     if (j >= playlist->count) {
       adoptIncoming();
       j = 0;
       if (!playlist->has_playlist || playlist->count == 0) break;
+    } else if (j < 0) {
+      j = playlist->count - 1;
     }
-    const Outcome o = tryStart(j);
+    const Outcome o = tryStart(j, cached_ok);
     if (o == Outcome::kStarted) return;
     if (o == Outcome::kWait) {
       mode = Mode::kWaiting;
@@ -283,13 +298,15 @@ void startNext(int after) {
       return;
     }
     skippedInARow++;
-    j++;
+    j += direction;
   }
   mode = Mode::kNothing;
   nothingSinceMs = millis();
   skippedInARow = 0;
   Serial.println("[player] nothing to show");
 }
+
+void startNext(int after) { move(after, 1); }  // -1: the first
 
 // ---- Interruptions ----
 
@@ -392,7 +409,7 @@ bool tick() {
     if (incoming) {
       adoptIncoming();
       startNext(-1);
-    } else if (!playlistAwaiting && (playlistRequestedMs == 0 || now - playlistRequestedMs >= kRetryPlaylistMs)) {
+    } else if (!playlistAwaiting && (playlistRequestedMs == 0 || now - playlistRequestedMs >= (playlistLocal ? kRetryLocalMs : kRetryPlaylistMs))) {
       requestPlaylist();
     }
   }
@@ -412,6 +429,11 @@ bool tick() {
 
     case Mode::kNothing: {
       const bool none = playlist && !playlist->has_playlist;
+      if (incoming && playlist && playlist->count == 0) {  // it has items now: start at once
+        adoptIncoming();
+        startNext(-1);
+        return false;
+      }
       if (now - nothingSinceMs >= (none ? kRecheckNoPlaylistMs : kRetryNothingMs)) {
         requestPlaylist();
         adoptIncoming();
@@ -424,7 +446,7 @@ bool tick() {
       const Outcome o = tryStart(index);
       if (o == Outcome::kSkip) {
         skippedInARow++;
-        startNext(index);
+        move(index, step);
       }
       return everDrew && mode != Mode::kNothing;  // the last frame stays up meanwhile
     }
@@ -452,6 +474,28 @@ bool tick() {
   return false;
 }
 
+void skip(int direction) {
+  if (mode == Mode::kIdle || mode == Mode::kNothing) return;
+  skippedInARow = 0;
+  if (mode == Mode::kInterruption) {
+    showingInterruption = nullptr;
+    freeInterruptions(retiredInterruptions);
+    retiredInterruptions = nullptr;
+    // Forward: what would have followed. Back: the item it cut into.
+    if (direction > 0 || resumeAfter < 0) move(resumeAfter, 1, true);
+    else move(resumeAfter + 1, -1, true);
+    return;
+  }
+  move(index, direction, true);
+}
+
+void pausedTick() { takeResults(); }
+
+void resume() {
+  startMs = millis();
+  drawn = false;
+}
+
 void setWarning(bool on) {
   if (on != warning) drawn = false;  // redraw now, even content that doesn't move
   warning = on;
@@ -459,11 +503,15 @@ void setWarning(bool on) {
 
 Summary summary() {
   Summary s;
+  if (playlist && playlist->has_playlist) s.clock_24h = playlist->clock_24h;
   if (mode == Mode::kItem && playlist) copy(s.showing, sizeof s.showing, playlist->items[index].id);
   if (mode == Mode::kInterruption && showingInterruption) copy(s.showing, sizeof s.showing, showingInterruption->id);
   if (playlist && !playlist->has_playlist) {
     s.state = State::kNoPlaylist;
     snprintf(s.text, sizeof s.text, "no playlist: %s", playlist->reason);
+  } else if (mode == Mode::kNothing && playlist && playlist->count == 0) {
+    s.state = State::kEmptyPlaylist;
+    snprintf(s.text, sizeof s.text, "%s", playlist->name);
   } else if (mode == Mode::kNothing) {
     s.state = State::kNothingToShow;
     snprintf(s.text, sizeof s.text, "%s: nothing to show", playlist ? playlist->name : "?");

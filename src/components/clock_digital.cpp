@@ -35,11 +35,16 @@ void draw_clock_digital(Canvas& canvas, const Rect& area, const ClockDigitalProp
   auto widthIn = [&](Font role) {
     return text::width(role, time_text, tn) + (an ? gapFor(role) + text::width(tiny, ampm, an) : 0);
   };
+  // The font is the largest the widest time fits in, so it doesn't change with the hour.
+  auto widestIn = [&](Font role) {
+    return text::width(role, p.seconds ? "00:00:00" : "00:00") +
+           (p.ampm && !p.h24 ? gapFor(role) + text::width(tiny, "AM") : 0);
+  };
   Font roles[8];
   const uint8_t count = text::candidates(p.font, p.has_min_font, p.min_font, roles);
   Font role = roles[count - 1];
   for (uint8_t i = 0; i < count; i++) {
-    if (text::fitsHeight(text::metrics(roles[i]), area.h) && widthIn(roles[i]) <= area.w) {
+    if (text::fitsHeight(text::metrics(roles[i]), area.h) && widestIn(roles[i]) <= area.w) {
       role = roles[i];
       break;
     }
@@ -52,7 +57,10 @@ void draw_clock_digital(Canvas& canvas, const Rect& area, const ClockDigitalProp
   const int32_t top = text::lineTop(area, text::metrics(role));
   const Rect clip = intersect(area, frame.clip);
   text::draw(canvas, role, x, top, time_text, tn, p.color, clip);
-  if (an) text::draw(canvas, tiny, x + text::width(role, time_text, tn) + gapFor(role), top, ampm, an, p.color, clip);
+  if (an) {
+    text::draw(canvas, tiny, x + text::width(role, time_text, tn) + gapFor(role), top, ampm, an,
+               p.has_ampm_color ? p.ampm_color : p.color, clip);
+  }
 }
 
 }  // namespace mt

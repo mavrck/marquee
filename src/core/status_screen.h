@@ -25,10 +25,18 @@ struct Footer {
   char ip[16] = "";
   int8_t rssi = 0;
   bool clock_set = false;
+  bool clock_24h = true;
   const char* note = "";    // why the board just restarted, if it wasn't normal (in place of the
                             // address when both don't fit)
 };
 
-void draw(mt::Canvas& canvas, const mt::Rect& area, const problems::Message& message, const Footer& footer);
+// A message with empty_playlist set gets a screen of its own: the logo in the first panel
+// (or above, on tall displays) with the message beside it, and the address and time in the
+// bottom corners. Displays under 192 px wide that aren't tall leave the logo off.
+//
+// A message with loading set is drawn as the loading screen instead (the logo,
+// its blocks popping in and out with now_ms, beside "Loading" and the stage), without the footer.
+void draw(mt::Canvas& canvas, const mt::Rect& area, const problems::Message& message, const Footer& footer,
+          uint32_t now_ms = 0);
 
 }  // namespace status_screen

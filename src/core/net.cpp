@@ -144,6 +144,8 @@ void clockFromHttpDate(const char* date) {
 
 void setTimeZone(const char* posix) {
   if (posix == nullptr || posix[0] == '\0') return;
+  const char* current = getenv("TZ");
+  if (current && strcmp(current, posix) == 0) return;  // setenv() leaks the old value
   setenv("TZ", posix, 1);
   tzset();
 }

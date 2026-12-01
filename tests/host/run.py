@@ -5,6 +5,7 @@
   the firmware's components, and checks every pixel matches what the previewer drew.
 - status_test: API backoff, when to reset Wi-Fi or restart, what the status screen says,
   and the status screen drawn at every display size.
+- clock_test: the clocks' time zones against this computer's.
 - player_test: the playlist player against stand-ins for the clock, display and network,
   one process per scenario, including a soak test of hours of outages.
 
@@ -73,9 +74,13 @@ def main() -> int:
     failed += subprocess.run([str(previews_check), *map(str, previews)]).returncode != 0
 
     print("\nStatus and recovery:", flush=True)
-    core = [ROOT / "src/core" / f for f in ("api_health.cpp", "problems.cpp", "recovery.cpp", "status_screen.cpp")]
+    core = [ROOT / "src/core" / f for f in ("api_health.cpp", "problems.cpp", "recovery.cpp", "setup_screen.cpp", "status_screen.cpp")]
     status_test = build("status_test", [ROOT / "tests/host/status_test.cpp", *core, *shared])
     failed += subprocess.run([str(status_test)]).returncode != 0
+
+    print("\nTime zones:", flush=True)
+    clock_test = build("clock_test", [ROOT / "tests/host/clock_test.cpp", ROOT / "src/components/clock_time.cpp"])
+    failed += subprocess.run([str(clock_test)]).returncode != 0
 
     print("\nThe player:", flush=True)
     player_test = build("player_test", [ROOT / "tests/host/player_test.cpp", ROOT / "src/player/player.cpp",

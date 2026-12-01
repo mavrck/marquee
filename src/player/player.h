@@ -21,6 +21,7 @@ namespace player {
 enum class State : uint8_t {
   kLoading,        // waiting for the first playlist
   kNoPlaylist,     // the screen has none (see text)
+  kEmptyPlaylist,  // the playlist has no items this firmware can draw (text: its name)
   kNothingToShow,  // every item was skipped
   kError,          // the playlist couldn't be fetched (see text)
   kPlaying,
@@ -29,6 +30,7 @@ enum class State : uint8_t {
 struct Summary {
   State state = State::kLoading;
   char text[128] = "";     // "Office: Everyday", the reason, or the error
+  bool clock_24h = true;   // the screen's clock format, once a playlist has said
   char showing[24] = "";   // the item (itm_...) or interruption (int_...) on screen, if any
 };
 
@@ -37,6 +39,15 @@ void begin();
 // Call every loop(). Draws and returns true while it has something on screen; returns
 // false when the status screen should be shown instead.
 bool tick();
+
+// Goes to the next item (1) or the one before (-1), for the full duration; ends an
+// interruption that's showing. Does nothing while the status screen is up.
+void skip(int direction);
+
+// While something else has the display (setup mode), instead of tick(): takes up what's
+// fetched without drawing. resume() then shows the current item from its start.
+void pausedTick();
+void resume();
 
 Summary summary();
 

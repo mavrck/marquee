@@ -469,7 +469,7 @@ on the same generated code later.
   per template plus a hand-written subclass.
 - **Interruption polling while dark:** also skip polls while brightness is 0? (The
   interval itself is a build setting; see section 3.)
-- **Buttons:** any use for UP / DOWN (skip item, brightness)?
+- **Buttons:** done: UP and DOWN go to the next and previous item.
 - **Transitions between playlist items:** a cut for now?
 - **Prototype retirement:** keep the `MatrixTest` sketches as references once their
   drawing code moves into components?

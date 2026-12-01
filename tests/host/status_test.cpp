@@ -5,6 +5,7 @@
 // Usage: status_test   (tests/host/run.py builds and runs it)
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <string>
@@ -12,8 +13,10 @@
 #include <Arduino.h>
 
 #include "../../src/core/api_health.h"
+#include "../../src/core/buttons.h"
 #include "../../src/core/problems.h"
 #include "../../src/core/recovery.h"
+#include "../../src/core/setup_screen.h"
 #include "../../src/core/status_screen.h"
 #include "mt_theme.h"
 
@@ -256,9 +259,65 @@ static void thePlayersStateWhenAllIsWell() {
   snprintf(s.player.text, sizeof s.player.text, "no playlist: This screen has no playlist yet.");
   problems::Message m = problems::describe(s);
   CHECK(m.level == Level::kInfo && std::string(m.detail) == "This screen has no playlist yet.");
+  s.player.state = player::State::kEmptyPlaylist;
+  snprintf(s.player.text, sizeof s.player.text, "Everyday");
+  m = problems::describe(s);
+  CHECK(m.level == Level::kInfo && m.empty_playlist);
+  CHECK(std::string(m.headline) == "This playlist is currently empty.");
+  CHECK(std::string(m.detail) == "Add one or more slides in Marquee.");
+  s.starting = true;
+  CHECK(!problems::describe(s).loading);
+  s.starting = false;
   s.player.state = player::State::kNothingToShow;
   snprintf(s.player.text, sizeof s.player.text, "Everyday: nothing to show");
   CHECK(std::string(problems::describe(s).headline) == "Nothing to show");
+}
+
+static void startingUpShowsLoadingNotProblems() {
+  problems::Snapshot s = connected();
+  s.starting = true;
+  for (Wifi w : {Wifi::kJoining, Wifi::kNotFound, Wifi::kPasswordRefused, Wifi::kLost, Wifi::kFailed}) {
+    s.wifi = w;
+    const problems::Message m = problems::describe(s);
+    CHECK(m.loading && m.level == Level::kBusy && std::string(m.detail) == "Connecting to Wi-Fi");
+  }
+  s.wifi = Wifi::kConnected;
+  api_health::Tracker t;
+  t.record(-1, "connection refused", 0, 0);
+  s.api = t.health();
+  s.player.state = player::State::kError;
+  CHECK(problems::describe(s).loading);  // the server hasn't answered yet
+  s.api = api_health::Health();
+  CHECK(problems::describe(s).loading);  // the request made before Wi-Fi was up
+  CHECK(std::string(problems::describe(s).detail) == "Connecting to server");
+  t.record(200, "", 0, 100);
+  s.api = t.health();
+  s.player.state = player::State::kLoading;
+  CHECK(problems::describe(s).loading && std::string(problems::describe(s).detail) == "Loading playlist");
+  s.player.state = player::State::kPlaying;  // it has the playlist, not yet the first slide's data
+  CHECK(problems::describe(s).loading && std::string(problems::describe(s).detail) == "Loading slides");
+
+  // Once started, the same states are said plainly.
+  s.starting = false;
+  s.wifi = Wifi::kNotFound;
+  CHECK(!problems::describe(s).loading && std::string(problems::describe(s).headline) == "Wi-Fi not found");
+
+  // What waiting won't fix, and real answers, show at once.
+  s = connected();
+  s.starting = true;
+  s.player.state = player::State::kNoPlaylist;
+  CHECK(!problems::describe(s).loading);
+  s.player.state = player::State::kNothingToShow;
+  CHECK(!problems::describe(s).loading);
+  s.player.state = player::State::kError;
+  api_health::Tracker u;
+  u.record(401, "HTTP 401", 0, 0);
+  s.api = u.health();
+  CHECK(std::string(problems::describe(s).headline) == "Token refused");
+  s.has_token = false;
+  CHECK(std::string(problems::describe(s).headline) == "No device token");
+  s.wifi = Wifi::kNotConfigured;
+  CHECK(std::string(problems::describe(s).headline) == "Wi-Fi not set up");
 }
 
 static void theWarningMarkWaitsForALongOutage() {
@@ -280,6 +339,64 @@ static void hostNames() {
   CHECK(std::string(host) == "marquee-production-douhty.laravel.cloud");
   problems::hostOf("http://192.168.1.5:8080/api", host, sizeof host);
   CHECK(std::string(host) == "192.168.1.5");
+}
+
+// ---- buttons ----
+
+using buttons::Event;
+
+// Runs to `until`, with each button's reading given by the time; counts the events.
+struct Presses {
+  buttons::Gestures g;
+  uint32_t t = 0;
+  int up = 0, down = 0, both = 0;
+  template <typename U, typename D>
+  void run(uint32_t until, U u, D d) {
+    for (; t < until; t++) {
+      const Event e = g.update(u(t), d(t), t);
+      up += e == Event::kUp;
+      down += e == Event::kDown;
+      both += e == Event::kHeldBoth;
+    }
+  }
+};
+
+static void aTapCountsOnceHoweverItBounces() {
+  Presses p;
+  auto no = [](uint32_t) { return false; };
+  // Down at 100 ms with 6 ms of bounce, held to 400, up with bounce, then a 3 ms glitch.
+  auto bouncy = [](uint32_t t) {
+    if ((t >= 100 && t < 106) || (t >= 400 && t < 406)) return t % 2 == 1;
+    return (t >= 100 && t < 400) || (t >= 700 && t < 703);
+  };
+  p.run(390, bouncy, no);
+  CHECK(p.up == 0);  // counts when it's let go
+  p.run(1000, bouncy, no);
+  CHECK(p.up == 1 && p.down == 0 && p.both == 0);
+  p.run(1300, no, [](uint32_t t) { return t >= 1050 && t < 1100; });
+  CHECK(p.up == 1 && p.down == 1);
+}
+
+static void holdingBothForFiveSecondsIsSetupAndNotATap() {
+  Presses p;
+  auto up = [](uint32_t t) { return t >= 1000 && t < 8000; };
+  auto down = [](uint32_t t) { return t >= 1150 && t < 8300; };  // a little later, let go later
+  p.run(6100, up, down);
+  CHECK(p.both == 0);
+  p.run(9000, up, down);
+  CHECK(p.both == 1 && p.up == 0 && p.down == 0);
+
+  // Let go too soon: neither.
+  Presses q;
+  auto brief = [](uint32_t t) { return t >= 1000 && t < 4000; };
+  q.run(9000, brief, brief);
+  CHECK(q.both == 0 && q.up == 0 && q.down == 0);
+
+  // One let go for a moment: the five seconds don't count from the start.
+  Presses r;
+  r.run(9000, [](uint32_t t) { return t >= 1000 && t < 8000; },
+        [](uint32_t t) { return (t >= 1000 && t < 4000) || (t >= 4200 && t < 8000); });
+  CHECK(r.both == 0 && r.up == 0 && r.down == 0);
 }
 
 // ---- The status screen ----
@@ -312,6 +429,111 @@ static void theStatusScreenFitsEveryDisplay() {
   }
 }
 
+// With SCREENS_DIR set, saves what was drawn there to look at (PPM).
+static void dump(GFXcanvas16& canvas, const char* name, int w, int h) {
+  const char* dir = getenv("SCREENS_DIR");
+  if (!dir) return;
+  const std::string path = std::string(dir) + "/" + name + "-" + std::to_string(w) + "x" + std::to_string(h) + ".ppm";
+  FILE* out = fopen(path.c_str(), "wb");
+  if (!out) return;
+  fprintf(out, "P6 %d %d 255\n", w, h);
+  for (int i = 0; i < w * h; i++) {
+    const uint16_t v = canvas.getBuffer()[i];
+    const uint8_t rgb[] = {uint8_t((v >> 11) * 255 / 31), uint8_t((v >> 5 & 63) * 255 / 63), uint8_t((v & 31) * 255 / 31)};
+    fwrite(rgb, 1, 3, out);
+  }
+  fclose(out);
+}
+
+static void theEmptyPlaylistScreenFitsEveryDisplay() {
+  const int sizes[][2] = {{64, 64}, {128, 64}, {192, 64}, {256, 64}, {128, 128}};
+  problems::Snapshot s = connected();
+  s.player.state = player::State::kEmptyPlaylist;
+  const problems::Message m = problems::describe(s);
+  status_screen::Footer f;
+  f.wifi_connected = f.clock_set = true;
+  f.clock_24h = false;
+  snprintf(f.ip, sizeof f.ip, "192.168.1.20");
+  for (const auto& size : sizes) {
+    GFXcanvas16 canvas(size[0], size[1]);
+    status_screen::draw(canvas, mt::Rect{0, 0, (int16_t)size[0], (int16_t)size[1]}, m, f);
+    CHECK(count(canvas, mt::theme::kTextPrimary) >= 40 && count(canvas, mt::theme::kAccent) >= 40);
+    CHECK((count(canvas, mt::theme::kTextMuted) > 0) == (size[0] >= 128));
+    const bool logo = size[0] >= 192 || size[1] >= 128;
+    CHECK((count(canvas, mt::rgb565(0xED, 0, 0xF5)) > 60) == logo);
+    dump(canvas, "empty", size[0], size[1]);
+  }
+}
+
+static void theLoadingScreenFitsEveryDisplayAndMoves() {
+  const int sizes[][2] = {{64, 64}, {128, 64}, {192, 64}, {256, 64}, {128, 128}};
+  problems::Snapshot s = connected();
+  s.starting = true;
+  s.wifi = Wifi::kJoining;
+  const problems::Message m = problems::describe(s);
+  for (const auto& size : sizes) {
+    const mt::Rect area{0, 0, (int16_t)size[0], (int16_t)size[1]};
+    GFXcanvas16 a(size[0], size[1]), b(size[0], size[1]);
+    status_screen::draw(a, area, m, status_screen::Footer(), 0);
+    status_screen::draw(b, area, m, status_screen::Footer(), 1200);
+    // Going to the empty-playlist screen, the logo stays where it is.
+    if (size[0] >= 192 || size[1] >= 128) {
+      problems::Snapshot e = connected();
+      e.player.state = player::State::kEmptyPlaylist;
+      GFXcanvas16 empty(size[0], size[1]);
+      status_screen::draw(empty, area, problems::describe(e), status_screen::Footer());
+      bool same = true;
+      const int x0 = size[1] >= 128 ? (size[0] - 42) / 2 : 11, y0 = size[1] >= 128 ? 8 : 4;
+      for (int y = y0; y < y0 + 47; y++)
+        for (int x = x0; x < x0 + 42; x++) same &= empty.getBuffer()[y * size[0] + x] == b.getBuffer()[y * size[0] + x];
+      CHECK(same);
+    }
+    dump(b, "loading", size[0], size[1]);
+    CHECK(count(a, mt::theme::kTextPrimary) >= 600);                                  // the M, and "Loading"
+    CHECK((count(a, mt::theme::kAccent) >= 60) == (size[0] >= 128));                    // the stage
+    // The logo's four blocks: none yet, then all at full size.
+    for (uint16_t color : {mt::rgb565(0, 0x7B, 0xFF), mt::rgb565(0, 0xE5, 0x2E), mt::rgb565(0xFF, 0xB9, 0), mt::rgb565(0xED, 0, 0xF5)}) {
+      CHECK(count(a, color) == 0 && count(b, color) >= 70);
+    }
+  }
+}
+
+static void theSetupScreenFitsEveryDisplay() {
+  CHECK(setup_screen::signalBars(-40) == 5 && setup_screen::signalBars(-60) == 4 && setup_screen::signalBars(-70) == 3);
+  CHECK(setup_screen::signalBars(-78) == 2 && setup_screen::signalBars(-90) == 1);
+  setup_screen::Info i;
+  i.version = "0.1.0";
+  i.ssid = "Office-5G";
+  i.wifi_connected = true;
+  i.rssi = -61;
+  i.ip = "192.168.1.20";
+  i.server = "marquee.example.com";
+  i.server_state = setup_screen::Server::kOk;
+  i.playing = "Office: Everyday";
+  i.uptime_s = 11520;
+  i.free_internal = 53 * 1024;
+  i.now_ms = 2500;
+  const int sizes[][2] = {{64, 64}, {128, 64}, {192, 64}, {256, 64}, {128, 128}};
+  for (const auto& size : sizes) {
+    const mt::Rect area{0, 0, (int16_t)size[0], (int16_t)size[1]};
+    GFXcanvas16 good(size[0], size[1]), bad(size[0], size[1]);
+    i.wifi_connected = true;
+    i.server_state = setup_screen::Server::kOk;
+    setup_screen::draw(good, area, i);
+    dump(good, "setup", size[0], size[1]);
+    CHECK(count(good, mt::theme::kStatusUp) >= 40 && count(good, mt::theme::kTextPrimary) >= 40);
+    CHECK(count(good, mt::theme::kStatusDown) == 0);
+
+    i.wifi_connected = false;
+    i.wifi_problem = "Wi-Fi not found";
+    i.server_state = setup_screen::Server::kFailing;
+    i.server_error = "connection refused";
+    setup_screen::draw(bad, area, i);
+    dump(bad, "setup-bad", size[0], size[1]);
+    CHECK(count(bad, mt::theme::kStatusUp) == 0 && count(bad, mt::theme::kStatusDown) >= 40);
+  }
+}
+
 int main() {
   apiBacksOffAfterFailures();
   apiWaitsAMinuteAfterARefusedToken();
@@ -326,9 +548,15 @@ int main() {
   wifiProblemsSayWhatHappened();
   apiProblemsComeBeforeThePlayer();
   thePlayersStateWhenAllIsWell();
+  startingUpShowsLoadingNotProblems();
   theWarningMarkWaitsForALongOutage();
   hostNames();
   theStatusScreenFitsEveryDisplay();
+  theLoadingScreenFitsEveryDisplayAndMoves();
+  theEmptyPlaylistScreenFitsEveryDisplay();
+  aTapCountsOnceHoweverItBounces();
+  holdingBothForFiveSecondsIsSetupAndNotATap();
+  theSetupScreenFitsEveryDisplay();
   printf("%d of %d status and recovery checks passed\n", checks - failures, checks);
   return failures ? 1 : 0;
 }

@@ -18,6 +18,15 @@ void retrying(char* out, size_t size, uint32_t in_s) {
   else snprintf(out, size, " Trying again.");
 }
 
+// Whether to say so even while starting: waiting won't change it.
+bool settled(const Snapshot& s) {
+  if (s.wifi == Wifi::kNotConfigured || !s.has_server || !s.has_token) return true;
+  if (s.wifi != Wifi::kConnected) return false;
+  if (s.api.failing()) return s.api.refused() || s.api.last_status == 403;
+  return s.player.state == player::State::kNoPlaylist || s.player.state == player::State::kEmptyPlaylist ||
+         s.player.state == player::State::kNothingToShow;
+}
+
 }  // namespace
 
 Wifi wifiFor(uint8_t reason, bool was_connected) {
@@ -38,6 +47,14 @@ Wifi wifiFor(uint8_t reason, bool was_connected) {
 
 Message describe(const Snapshot& s) {
   Message m;
+  if (s.starting && !settled(s)) {
+    m.loading = true;
+    set(m, Level::kBusy, "Loading", s.wifi != Wifi::kConnected                       ? "Connecting to Wi-Fi"
+                                    : s.api.failing() || !s.api.ever_ok           ? "Connecting to server"
+                                    : s.player.state == player::State::kPlaying ? "Loading slides"
+                                                                                  : "Loading playlist");
+    return m;
+  }
   char again[40];
   retrying(again, sizeof again, s.wifi_retry_in_s);
   char text[160];
@@ -118,6 +135,10 @@ Message describe(const Snapshot& s) {
       set(m, Level::kInfo, "No playlist", reason[0] ? reason : "Give this screen a playlist in Marquee.");
       break;
     }
+    case player::State::kEmptyPlaylist:
+      m.empty_playlist = true;
+      set(m, Level::kInfo, "This playlist is currently empty.", "Add one or more slides in Marquee.");
+      break;
     case player::State::kNothingToShow:
       snprintf(text, sizeof text, "%s. No item's data could be shown; trying again shortly.", p.text);
       set(m, Level::kInfo, "Nothing to show", text);

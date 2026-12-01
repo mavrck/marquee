@@ -5,18 +5,11 @@
 #include <string.h>
 
 #include "../templates/mt_components.h"
+#include "degree_mark.h"
 #include "shapes.h"
 #include "text.h"
 
 namespace mt {
-namespace {
-
-int32_t degreeWidth(const text::Metrics& m) {
-  if (m.cap < 9) return 3;
-  return 2 * (m.cap >= 20 ? 3 : 2) + 2;
-}
-
-}  // namespace
 
 void draw_temperature(Canvas& canvas, const Rect& area, const TemperatureProps& p, const Frame& frame) {
   char number[16];
@@ -27,7 +20,7 @@ void draw_temperature(Canvas& canvas, const Rect& area, const TemperatureProps& 
 
   auto widthIn = [&](Font role) {
     return (ln ? text::width(role, label, ln) + p.gap : 0) + text::width(role, number, nn) +
-           (p.has_value ? degreeWidth(text::metrics(role)) : 0);
+           (p.has_value ? degree_mark::width(text::metrics(role)) : 0);
   };
   Font roles[8];
   const uint8_t count = text::candidates(p.font, p.has_min_font, p.min_font, roles);
@@ -58,16 +51,7 @@ void draw_temperature(Canvas& canvas, const Rect& area, const TemperatureProps& 
 
   x += text::width(role, number, nn);
   shapes::Shapes s(canvas, clip);
-  if (m.cap < 9) {
-    s.plot(x + 1, top, color);
-    s.plot(x, top + 1, color);
-    s.plot(x + 2, top + 1, color);
-    s.plot(x + 1, top + 2, color);
-  } else {
-    const int32_t r = m.cap >= 20 ? 3 : 2;
-    s.circle(x + r + 1, top + r + 1, r, color);
-    if (r == 3) s.circle(x + r + 1, top + r + 1, r - 1, color);
-  }
+  degree_mark::draw(s, m, x, top, color);
 }
 
 }  // namespace mt

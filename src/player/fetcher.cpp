@@ -153,6 +153,7 @@ void answerLocally(const Request& req, int status, const char* error) {
   Result out;
   out.kind = req.kind;
   out.status = status;
+  out.local = true;
   copy(out.error, sizeof out.error, error);
   copy(out.item_id, sizeof out.item_id, req.item_id);
   post(out);

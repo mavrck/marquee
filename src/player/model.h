@@ -88,6 +88,7 @@ struct Result {
   Kind kind = Kind::kPlaylist;
   int status = 0;                 // HTTP status; negative: no answer (see error)
   char error[64] = "";
+  bool local = false;             // answered without asking the server (offline, or holding off)
   char item_id[kIdSize] = "";
   char etag[48] = "";
   Playlist* playlist = nullptr;   // with status 200: the player takes these over

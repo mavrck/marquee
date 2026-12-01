@@ -13,11 +13,13 @@
 
 #include "src/assets/assets.h"
 #include "src/core/api.h"
+#include "src/core/buttons.h"
 #include "src/core/display.h"
 #include "src/core/health.h"
 #include "src/core/net.h"
 #include "src/core/problems.h"
 #include "src/core/recovery.h"
+#include "src/core/setup_screen.h"
 #include "src/core/status_screen.h"
 #include "src/generated/config.h"
 #include "src/generated/secrets.h"
@@ -28,6 +30,8 @@
 namespace {
 
 constexpr uint32_t kStatusRedrawMs = 250;
+constexpr uint32_t kLoadingRedrawMs = 33;  // the loading screen moves
+constexpr uint32_t kSetupRedrawMs = 50;
 constexpr uint32_t kSerialStatusMs = 30000;
 constexpr uint32_t kRecoveryCheckMs = 1000;
 
@@ -100,6 +104,7 @@ void networkTask(void*) {
 problems::Snapshot snapshot(const NetState& n) {
   problems::Snapshot s;
   s.now_ms = millis();
+  s.starting = health::uptimeS() < problems::kStartingS;
   s.wifi = n.wifi.state;
   s.wifi_reason = n.wifi.reason;
   s.wifi_retry_in_s = n.wifi.retry_in_s;
@@ -118,8 +123,53 @@ void drawStatus(const NetState& n, const problems::Snapshot& snap) {
   snprintf(f.ip, sizeof f.ip, "%s", n.ip);
   f.rssi = n.wifi.rssi;
   f.clock_set = n.clock_set;
+  f.clock_24h = snap.player.clock_24h;
   f.note = health::uptimeS() < 600 ? health::startNote() : "";  // for the first 10 minutes
-  status_screen::draw(display::canvas(), display::area(), problems::describe(snap), f);
+  status_screen::draw(display::canvas(), display::area(), problems::describe(snap), f, snap.now_ms);
+  display::present();
+}
+
+// ---- Setup mode: hold both buttons to enter, tap either to leave ----
+
+bool inSetup = false;
+uint8_t brightnessBefore = 0;
+
+void enterSetup() {
+  inSetup = true;
+  brightnessBefore = display::brightness();
+  if (brightnessBefore == 0) display::setBrightness(cfg::kBrightness);  // the schedule has the panels off
+  Serial.println("[setup] on");
+}
+
+void leaveSetup() {
+  inSetup = false;
+  if (brightnessBefore == 0) display::setBrightness(0);
+  player::resume();
+  Serial.println("[setup] off");
+}
+
+void drawSetup(const NetState& n, const problems::Snapshot& snap) {
+  setup_screen::Info i;
+  const problems::Message m = problems::describe(snap);
+  i.version = kFirmwareVersion;
+  i.ssid = secrets::kWifiSsid;
+  i.wifi_connected = n.wifi.state == problems::Wifi::kConnected;
+  i.wifi_problem = m.headline;
+  i.rssi = n.wifi.rssi;
+  i.ip = n.ip;
+  i.server = server;
+  i.server_state = snap.api.failing() ? setup_screen::Server::kFailing
+                   : snap.api.ever_ok ? setup_screen::Server::kOk
+                                      : setup_screen::Server::kWaiting;
+  char error[80];
+  if (snap.api.last_status > 0) snprintf(error, sizeof error, "HTTP %d", snap.api.last_status);
+  else snprintf(error, sizeof error, "%s", snap.api.last_error);
+  i.server_error = error;
+  i.playing = snap.player.text;
+  i.uptime_s = health::uptimeS();
+  i.free_internal = health::memory().free_internal;
+  i.now_ms = snap.now_ms;
+  setup_screen::draw(display::canvas(), display::area(), i);
   display::present();
 }
 
@@ -160,6 +210,7 @@ void setup() {
 
   net::begin();
   player::begin();
+  buttons::begin();
   // HTTPS needs a generous stack. Core 0, so drawing on core 1 is never held up.
   xTaskCreatePinnedToCore(networkTask, "network", 16384, nullptr, 1, &networkTaskHandle, 0);
 
@@ -176,7 +227,25 @@ void loop() {
   const problems::Snapshot snap = snapshot(n);
   player::setWarning(problems::contentMayBeStale(snap, now - n.wifi.down_since_ms));
 
-  if (!player::tick() && now - lastStatus >= kStatusRedrawMs) {
+  const buttons::Event event = buttons::poll();
+  if (inSetup) {
+    if (event == buttons::Event::kUp || event == buttons::Event::kDown) leaveSetup();
+  } else if (event == buttons::Event::kHeldBoth) {
+    enterSetup();
+  } else if (event != buttons::Event::kNone) {
+    const bool up = event == buttons::Event::kUp;
+    Serial.printf("[buttons] %s\n", up ? "UP: next" : "DOWN: previous");
+    player::skip(up ? 1 : -1);
+  }
+
+  const uint32_t redrawMs = inSetup ? kSetupRedrawMs : snap.starting ? kLoadingRedrawMs : kStatusRedrawMs;
+  if (inSetup) {
+    player::pausedTick();
+    if (now - lastStatus >= redrawMs) {
+      lastStatus = now;
+      drawSetup(n, snap);
+    }
+  } else if (!player::tick() && now - lastStatus >= redrawMs) {
     lastStatus = now;
     drawStatus(n, snap);
   }
