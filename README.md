@@ -8,8 +8,9 @@ tells it to. The templates it draws come from
 
 **Status:** plays the screen's playlist and its interruptions, with every template in
 marquee-templates: `message.scroll`, `alert`, `clock.cities`, `monitor.site`,
-`weather.today`, `weather.forecast` and `news.headlines`, news logos included. Tested on a
-desktop computer; not yet run on the panels.
+`weather.today`, `weather.forecast` and `news.headlines`, news logos included. Runs on
+four panels (25 hours without a restart), and has been tried on three, two and one; tested
+on a desktop computer too.
 
 ## Setup
 

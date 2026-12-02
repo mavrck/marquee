@@ -435,18 +435,18 @@ Adding a component: catalog entry first (in marquee-templates), then the impleme
    (`uv`), CI that checks the definitions, that `generated/` is current, and that the
    generated C++ compiles. **Done 2026-11-29** (layouts not yet).
 2. **Firmware skeleton:** `build.sh`, config and secrets → headers, display init, status
-   screen, Wi-Fi + NTP, HTTPS with PSRAM TLS (production is HTTPS). **Done 2026-11-29**
-   (compiles; not yet tried on the panels).
+   screen, Wi-Fi + NTP, HTTPS with PSRAM TLS (production is HTTPS). **Done 2026-11-29**;
+   on the panels since 2026-11-30.
 3. **API client:** playlist, views, interruptions, assets; ETags; generous timeouts; 401 /
    429 handling; serial logging. **Done 2026-11-29.**
 4. **Player:** placeholder rendering (template name + countdown), real durations,
    prefetch, stale and skip rules, interruptions cutting in, brightness 0. **Done 2026-11-29** (tested on a desktop
-   computer, with real components in place of placeholders; not yet on the panels).
+   computer, with real components in place of placeholders; on the panels since 2026-11-30).
 5. **Components and generated layouts**, simplest first to prove the pipeline end to end:
    `message.scroll` and `alert`, then `clock.cities`, `weather.today`, `weather.forecast`,
    `monitor.site`, `news.headlines`. **Done 2026-11-29**, with `repeat`, `sequence` and
-   `choose` in the layout format, and the logo cache (all 55 previews match the
-   firmware's components; not yet on the panels). `calendar.page` and `text.rotator` wait
+   `choose` in the layout format, and the logo cache (every preview matches the
+   firmware's components; on the panels since 2026-11-30). `calendar.page` and `text.rotator` wait
    for a layout that uses them.
 6. **API adoption:** the API uses the generated PHP from a marquee-templates tag in place
    of the hand-written contract parts of `app/Templates`.
@@ -454,7 +454,8 @@ Adding a component: catalog entry first (in marquee-templates), then the impleme
    soak test. **Done 2026-11-30** on the desktop: watchdog, backoff, Wi-Fi resets and
    last-resort restarts with the reason kept, memory and stack watermarks, clearer status
    screen, and a six-hour soak test (an 18-hour run held steady at 10 to 14 live blocks).
-   Still to do: a soak test on the panels.
+   On the panels: 25 hours without a restart (2026-12-01), free memory steady at about
+   55 KB (lowest 49.6 KB).
 
 The previewer (firmware components compiled to WebAssembly, on the API's roadmap) builds
 on the same generated code later.
@@ -470,9 +471,16 @@ on the same generated code later.
 - **Interruption polling while dark:** also skip polls while brightness is 0? (The
   interval itself is a build setting; see section 3.)
 - **Buttons:** done: UP and DOWN go to the next and previous item.
-- **Other display sizes on real panels:** test three, two and one panel by setting `panels_x`
-  to 3, 2 and 1 on the four-panel build (the screen's size in Marquee too). Only 256 x 64
-  has been seen on panels; the rest only in previews and desktop tests.
+- **Other display sizes on real panels:** done 2026-12-01, by setting `panels_x` to 3, 2
+  and 1 on the four-panel build. Changes from it: four city clocks on three panels use the
+  2 x 2 grid (layouts can test `content.cities.count`); news on two panels is the headline
+  alone, full width, and on one panel the headline scrolls up (`text.scroll_up`); site
+  names scroll on one panel. Still open: on two and three panels the site monitor's
+  UP/DOWN column is sized for response times, so long names scroll even with times off.
+  Two rows of panels (`panels_y`) not tried.
+- **News logos on the server:** the API keeps converted logos on the server's local disk,
+  which Laravel Cloud probably wipes on deploys (seen 2026-12-01: 404 for both logos).
+  Move them to object storage, and rebuild a missing bitmap from its original.
 - **Transitions between playlist items:** a cut for now?
 - **Prototype retirement:** keep the `MatrixTest` sketches as references once their
   drawing code moves into components?
