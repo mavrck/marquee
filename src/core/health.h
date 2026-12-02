@@ -24,12 +24,17 @@ void feed();
 // no Wi-Fi for 30 minutes" or "crashed (watchdog)".
 const char* startNote();
 
+// Starts the memory low-water marks over, at the start of setup(). The ESP32 core leaves
+// the PSRAM one at 0 before any sketch runs (seen with core 3.3.13, even in an empty
+// sketch), so without this min_psram never says anything.
+void watchMemory();
+
 struct Memory {
   uint32_t free_internal = 0;
-  uint32_t min_internal = 0;       // the least it has been since starting
+  uint32_t min_internal = 0;       // the least it has been since watchMemory()
   uint32_t largest_internal = 0;   // the largest block that could be allocated
   uint32_t free_psram = 0;
-  uint32_t min_psram = 0;
+  uint32_t min_psram = 0;          // the least it has been since watchMemory()
 };
 Memory memory();
 

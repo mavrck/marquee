@@ -198,6 +198,7 @@ void printStatus(const NetState& n, const problems::Snapshot& snap) {
 }  // namespace
 
 void setup() {
+  health::watchMemory();  // first, so every allocation of ours counts
   Serial.begin(115200);
   Serial.printf("\nMarquee %s, %dx%d, API %s, templates %s\n", kFirmwareVersion, cfg::kWidth, cfg::kHeight,
                 api::hasServer() ? secrets::kApiBaseUrl : "(none)", cfg::kTemplatesVersion);

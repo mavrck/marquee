@@ -66,6 +66,8 @@ void restart(const char* why) {
 
 const char* startNote() { return note; }
 
+void watchMemory() { heap_caps_monitor_local_minimum_free_size_start(); }
+
 Memory memory() {
   Memory m;
   m.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
